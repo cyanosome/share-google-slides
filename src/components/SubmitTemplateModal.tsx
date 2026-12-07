@@ -1,0 +1,656 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Rocket,
+  ScanSearch,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  CreateTemplateInput,
+  DesignTheme,
+  SlideLayoutType,
+  TemplateCategory,
+  UrlAnalysisResult,
+} from "@/types/template";
+import { analyzeGoogleSlidesUrl } from "@/services/templateService";
+
+interface SubmitTemplateModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onPublish: (input: CreateTemplateInput) => void;
+}
+
+const ALL_CATEGORIES: TemplateCategory[] = [
+  "LT・登壇",
+  "技術解説",
+  "プロダクトピッチ",
+  "勉強会",
+  "ダークモード",
+];
+
+const ALL_THEMES: DesignTheme[] = ["ライト", "ダーク", "テック", "ミニマル"];
+
+const ANALYSIS_STEPS = [
+  "Slides API からレイアウト構造を取得中...",
+  "プレースホルダー定義を検証中...",
+  "Antigravity 適合スコアを算出中...",
+];
+
+const SAMPLE_SLIDES_URL =
+  "https://docs.google.com/presentation/d/1CommunityShareSample94ScoreDeck/edit?usp=sharing";
+
+export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
+  isOpen,
+  onClose,
+  onPublish,
+}) => {
+  const [urlInput, setUrlInput] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisStepIdx, setAnalysisStepIdx] = useState(0);
+  const [analysisResult, setAnalysisResult] =
+    useState<UrlAnalysisResult | null>(null);
+  const [analyzedUrl, setAnalyzedUrl] = useState<string | null>(null);
+
+  // Step B form state
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [categories, setCategories] = useState<TemplateCategory[]>(["LT・登壇"]);
+  const [theme, setTheme] = useState<DesignTheme>("ライト");
+  const [pageRoles, setPageRoles] = useState<
+    {
+      pageNumber: number;
+      roleLabel: string;
+      shortLabel: string;
+      layoutType: SlideLayoutType;
+    }[]
+  >([]);
+  const [basePrompt, setBasePrompt] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const timersRef = useRef<number[]>([]);
+  const onCloseRef = useRef(onClose);
+  const wasOpenRef = useRef(isOpen);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  const resetAll = useCallback(() => {
+    clearTimers();
+    setUrlInput("");
+    setUrlError(null);
+    setIsAnalyzing(false);
+    setAnalysisStepIdx(0);
+    setAnalysisResult(null);
+    setAnalyzedUrl(null);
+    setTitle("");
+    setDescription("");
+    setCategories(["LT・登壇"]);
+    setTheme("ライト");
+    setPageRoles([]);
+    setBasePrompt("");
+    setFormError(null);
+  }, [clearTimers]);
+
+  const handleClose = useCallback(() => {
+    resetAll();
+    onCloseRef.current();
+  }, [resetAll]);
+
+  useEffect(() => {
+    return () => clearTimers();
+  }, [clearTimers]);
+
+  useEffect(() => {
+    if (wasOpenRef.current && !isOpen) {
+      resetAll();
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, resetAll]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen, handleClose]);
+
+  if (!isOpen) return null;
+
+  const handleAnalyze = () => {
+    clearTimers();
+    setUrlError(null);
+    setFormError(null);
+
+    const result = analyzeGoogleSlidesUrl(urlInput);
+    if (!result.valid) {
+      setAnalysisResult(null);
+      setUrlError(result.error ?? "有効な Google Slides URL を入力してください。");
+      return;
+    }
+
+    setIsAnalyzing(true);
+    setAnalysisResult(null);
+    setAnalysisStepIdx(0);
+
+    const t1 = window.setTimeout(() => setAnalysisStepIdx(1), 400);
+    const t2 = window.setTimeout(() => setAnalysisStepIdx(2), 800);
+    const t3 = window.setTimeout(() => {
+      setIsAnalyzing(false);
+      setAnalysisResult(result);
+      setAnalyzedUrl(urlInput.trim());
+      setPageRoles(result.suggestedPages);
+      setBasePrompt(result.suggestedPrompt);
+      setTitle((prev) =>
+        prev.trim() ? prev : "コミュニティ共有 AI スライドテンプレート"
+      );
+      setDescription((prev) =>
+        prev.trim()
+          ? prev
+          : "Google Slides のマスターレイアウトを保持したまま、Antigravity で安定したスライド生成を行うための共有テンプレート。"
+      );
+    }, 1200);
+
+    timersRef.current.push(t1, t2, t3);
+  };
+
+  const toggleCategory = (cat: TemplateCategory) => {
+    setFormError(null);
+    setCategories((prev) => {
+      if (prev.includes(cat)) {
+        return prev.length > 1 ? prev.filter((c) => c !== cat) : prev;
+      }
+      return [...prev, cat];
+    });
+  };
+
+  const updatePageRole = (index: number, value: string) => {
+    const cleanShort =
+      value
+        .replace(/^P\d+:\s*/i, "")
+        .trim()
+        .slice(0, 12) || `P${index + 1}`;
+    setPageRoles((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? { ...item, roleLabel: value, shortLabel: cleanShort }
+          : item
+      )
+    );
+  };
+
+  const handlePublish = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !analysisResult ||
+      !analysisResult.presentationId ||
+      urlInput.trim() !== analyzedUrl
+    ) {
+      setFormError("先に Step A の URL 構造解析を完了してください。");
+      return;
+    }
+    if (!title.trim()) {
+      setFormError("テンプレートのタイトルを入力してください。");
+      return;
+    }
+    if (!description.trim()) {
+      setFormError("テンプレートの説明文を入力してください。");
+      return;
+    }
+    if (!basePrompt.trim()) {
+      setFormError("Antigravity 用基本プロンプトを入力してください。");
+      return;
+    }
+
+    onPublish({
+      title: title.trim(),
+      description: description.trim(),
+      categories,
+      theme,
+      googleSlidesUrl: analysisResult.normalizedUrl ?? urlInput.trim(),
+      presentationId: analysisResult.presentationId,
+      antigravityScore: analysisResult.score,
+      pageRoles,
+      basePrompt: basePrompt.trim(),
+    });
+
+    resetAll();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 sm:p-6 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="submit-modal-title"
+      onClick={handleClose}
+    >
+      <div
+        className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-6 py-4">
+          <div>
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-zinc-500">
+              <Sparkles className="h-3.5 w-3.5 text-zinc-900" />
+              SUBMIT TEMPLATE TO COMMUNITY
+            </div>
+            <h2
+              id="submit-modal-title"
+              className="mt-1 text-lg font-bold tracking-tight text-zinc-950"
+            >
+              テンプレートを投稿する
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="投稿モーダルを閉じる"
+            className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {/* STEP A: URL Verification & Structural Analysis */}
+          <section className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-950 font-mono text-xs font-bold text-white">
+                  A
+                </span>
+                <h3 className="text-sm font-bold text-zinc-950">
+                  Google Slides URL 検証＆構造チェック
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={() => {
+                  clearTimers();
+                  setIsAnalyzing(false);
+                  setUrlInput(SAMPLE_SLIDES_URL);
+                  setUrlError(null);
+                  setFormError(null);
+                  if (analyzedUrl && SAMPLE_SLIDES_URL !== analyzedUrl) {
+                    setAnalysisResult(null);
+                    setAnalyzedUrl(null);
+                  }
+                }}
+                className="font-mono text-[11px] text-zinc-500 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                サンプル URL を入力
+              </button>
+            </div>
+
+            <p className="mt-2 text-xs text-zinc-600">
+              公開共有設定（「リンクを知っている全員が閲覧可」）の Google Slides URL を入力して、Antigravity 適合度を自動解析します。
+            </p>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                disabled={isAnalyzing}
+                value={urlInput}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  if (isAnalyzing) {
+                    clearTimers();
+                    setIsAnalyzing(false);
+                  }
+                  setUrlInput(nextVal);
+                  setUrlError(null);
+                  setFormError(null);
+                  if (analyzedUrl && nextVal.trim() !== analyzedUrl) {
+                    setAnalysisResult(null);
+                    setAnalyzedUrl(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (!isAnalyzing) handleAnalyze();
+                  }
+                }}
+                placeholder="https://docs.google.com/presentation/d/.../edit"
+                aria-label="Google Slides 共有 URL"
+                className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-500"
+              />
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={isAnalyzing}
+                data-testid="analyze-url-btn"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+              >
+                {isAnalyzing ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>解析中...</span>
+                  </>
+                ) : (
+                  <>
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    <span>構造を解析</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {urlError && (
+              <div
+                role="alert"
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{urlError}</span>
+              </div>
+            )}
+
+            {/* Animated 1.2s Analysis Progress */}
+            {isAnalyzing && (
+              <div
+                data-testid="analysis-loading"
+                className="mt-4 rounded-xl border border-zinc-200 bg-white p-4"
+              >
+                <div className="space-y-2.5">
+                  {ANALYSIS_STEPS.map((step, idx) => {
+                    const isDone = idx < analysisStepIdx;
+                    const isCurrent = idx === analysisStepIdx;
+                    return (
+                      <div key={step} className="flex items-center gap-2.5">
+                        {isDone ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        ) : isCurrent ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-zinc-900" />
+                        ) : (
+                          <span className="h-4 w-4 rounded-full border border-zinc-200" />
+                        )}
+                        <span
+                          className={`font-mono text-xs ${
+                            isCurrent
+                              ? "font-semibold text-zinc-950"
+                              : isDone
+                              ? "text-zinc-600"
+                              : "text-zinc-400"
+                          }`}
+                        >
+                          {step}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Diagnostic Result Card */}
+            {analysisResult && !isAnalyzing && (
+              <div
+                data-testid="analysis-result-card"
+                className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    <span className="font-mono text-xs font-bold text-emerald-900">
+                      {analysisResult.summaryText}
+                    </span>
+                  </div>
+                  <span className="rounded-md border border-emerald-200 bg-white px-2 py-0.5 font-mono text-[10px] text-emerald-800">
+                    {analysisResult.detectedPageCount} pages detected
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {analysisResult.checks.map((check) => (
+                    <div
+                      key={check.label}
+                      className="rounded-lg border border-emerald-200/80 bg-white p-2.5"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-900">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>{check.label}</span>
+                      </div>
+                      <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+                        {check.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* STEP B: Metadata & Publish */}
+          <form onSubmit={handlePublish} className="space-y-4">
+            <div className="flex items-center gap-2">
+              <span
+                className={`flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                  analysisResult
+                    ? "bg-zinc-950 text-white"
+                    : "border border-zinc-200 bg-zinc-100 text-zinc-400"
+                }`}
+              >
+                B
+              </span>
+              <h3 className="text-sm font-bold text-zinc-950">
+                詳細設定＆公開
+              </h3>
+              {!analysisResult && (
+                <span className="font-mono text-[11px] text-zinc-400">
+                  （Step A の解析完了後に入力できます）
+                </span>
+              )}
+            </div>
+
+            <fieldset
+              disabled={!analysisResult || isAnalyzing}
+              className="space-y-4 disabled:opacity-50"
+            >
+              {/* Title */}
+              <div>
+                <label
+                  htmlFor="tpl-title-input"
+                  className="block text-xs font-semibold text-zinc-800"
+                >
+                  テンプレートタイトル
+                </label>
+                <input
+                  id="tpl-title-input"
+                  type="text"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="例: Gemini 実装LT向けクリーン技術デッキ"
+                  className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {/* Description */}
+              <div>
+                <label
+                  htmlFor="tpl-desc-input"
+                  className="block text-xs font-semibold text-zinc-800"
+                >
+                  説明文
+                </label>
+                <textarea
+                  id="tpl-desc-input"
+                  rows={2}
+                  value={description}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="どんな発表・資料向けか、レイアウト崩れを防ぐ工夫を記載..."
+                  className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {/* Categories & Design Theme */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <span className="block text-xs font-semibold text-zinc-800">
+                    カテゴリタグ（複数選択可）
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {ALL_CATEGORIES.map((cat) => {
+                      const active = categories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleCategory(cat)}
+                          className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? "bg-zinc-950 text-white"
+                              : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-semibold text-zinc-800">
+                    デザインテーマ
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                    {ALL_THEMES.map((t) => {
+                      const active = theme === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setTheme(t);
+                            if (formError) setFormError(null);
+                          }}
+                          className={`rounded-lg border py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? "border-zinc-950 bg-zinc-950 text-white"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Slide Page Roles Editor */}
+              {pageRoles.length > 0 && (
+                <div>
+                  <span className="block text-xs font-semibold text-zinc-800">
+                    各ページの AI 役割ラベル
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {pageRoles.map((page, idx) => (
+                      <div
+                        key={page.pageNumber}
+                        className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5"
+                      >
+                        <span className="font-mono text-[10px] font-bold text-zinc-500">
+                          P{page.pageNumber}
+                        </span>
+                        <input
+                          type="text"
+                          value={page.roleLabel}
+                          onChange={(e) => updatePageRole(idx, e.target.value)}
+                          className="w-full bg-transparent font-mono text-[11px] text-zinc-800 focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Base Prompt */}
+              <div>
+                <label
+                  htmlFor="tpl-prompt-input"
+                  className="block text-xs font-semibold text-zinc-800"
+                >
+                  Antigravity 用基本プロンプト（自動生成・編集可）
+                </label>
+                <textarea
+                  id="tpl-prompt-input"
+                  rows={4}
+                  value={basePrompt}
+                  onChange={(e) => {
+                    setBasePrompt(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] leading-relaxed text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {formError && (
+                <div
+                  role="alert"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700"
+                >
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 border-t border-zinc-100 pt-4">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  data-testid="publish-template-btn"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <Rocket className="h-3.5 w-3.5" />
+                  <span>コミュニティに公開する</span>
+                </button>
+              </div>
+            </fieldset>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
