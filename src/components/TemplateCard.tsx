@@ -134,6 +134,11 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
               <span className="font-mono text-[11px] text-zinc-400 whitespace-nowrap">
                 {template.theme}
               </span>
+              {!template.isMockDemo && (
+                <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-sky-700 whitespace-nowrap">
+                  Drive
+                </span>
+              )}
             </div>
 
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 font-mono text-[10.5px] font-medium text-emerald-800 whitespace-nowrap">

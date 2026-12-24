@@ -5,6 +5,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Loader2,
+  LogIn,
   Rocket,
   ScanSearch,
   ShieldCheck,
@@ -13,17 +14,25 @@ import {
 } from "lucide-react";
 import {
   CreateTemplateInput,
+  DataMode,
   DesignTheme,
   SlideLayoutType,
   TemplateCategory,
   UrlAnalysisResult,
 } from "@/types/template";
-import { analyzeGoogleSlidesUrl } from "@/services/templateService";
+import {
+  analyzeGoogleSlidesUrl,
+  templateService,
+} from "@/services/templateService";
+import { RemoteApiError } from "@/repositories/remoteApiRepository";
 
 interface SubmitTemplateModalProps {
   isOpen: boolean;
+  dataMode?: DataMode;
+  isAuthenticated?: boolean;
+  onSignIn?: () => void;
   onClose: () => void;
-  onPublish: (input: CreateTemplateInput) => void;
+  onPublish: (input: CreateTemplateInput) => Promise<void> | void;
 }
 
 const ALL_CATEGORIES: TemplateCategory[] = [
@@ -43,16 +52,21 @@ const ANALYSIS_STEPS = [
 ];
 
 const SAMPLE_SLIDES_URL =
-  "https://docs.google.com/presentation/d/1CommunityShareSample94ScoreDeck/edit?usp=sharing";
+  "https://docs.google.com/presentation/d/1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g/edit?usp=sharing";
 
 export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
   isOpen,
+  dataMode = "mock",
+  isAuthenticated = false,
+  onSignIn,
   onClose,
   onPublish,
 }) => {
   const [urlInput, setUrlInput] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [needsAuthForAnalyze, setNeedsAuthForAnalyze] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
   const [analysisStepIdx, setAnalysisStepIdx] = useState(0);
   const [analysisResult, setAnalysisResult] =
     useState<UrlAnalysisResult | null>(null);
@@ -69,6 +83,9 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
       roleLabel: string;
       shortLabel: string;
       layoutType: SlideLayoutType;
+      sourcePageId?: string;
+      thumbnailUrl?: string;
+      detectedTitle?: string;
     }[]
   >([]);
   const [basePrompt, setBasePrompt] = useState("");
@@ -91,7 +108,9 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
     clearTimers();
     setUrlInput("");
     setUrlError(null);
+    setNeedsAuthForAnalyze(false);
     setIsAnalyzing(false);
+    setIsPublishing(false);
     setAnalysisStepIdx(0);
     setAnalysisResult(null);
     setAnalyzedUrl(null);
@@ -138,15 +157,56 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleAnalyze = () => {
+  const handleAnalyze = async () => {
     clearTimers();
     setUrlError(null);
+    setNeedsAuthForAnalyze(false);
     setFormError(null);
 
-    const result = analyzeGoogleSlidesUrl(urlInput);
-    if (!result.valid) {
+    const localValidation = analyzeGoogleSlidesUrl(urlInput);
+    if (!localValidation.valid) {
       setAnalysisResult(null);
-      setUrlError(result.error ?? "有効な Google Slides URL を入力してください。");
+      setUrlError(
+        localValidation.error ?? "有効な Google Slides URL を入力してください。"
+      );
+      return;
+    }
+
+    if (dataMode === "remote") {
+      setIsAnalyzing(true);
+      setAnalysisResult(null);
+      setAnalysisStepIdx(0);
+      try {
+        const remoteResult = await templateService.analyzeSlidesUrlRemote(
+          urlInput
+        );
+        setIsAnalyzing(false);
+        setAnalysisResult(remoteResult);
+        setAnalyzedUrl(urlInput.trim());
+        setPageRoles(remoteResult.suggestedPages);
+        setBasePrompt(remoteResult.suggestedPrompt);
+        setTitle((prev) =>
+          prev.trim()
+            ? prev
+            : remoteResult.suggestedTitle || "コミュニティ共有 AI スライドテンプレート"
+        );
+        setDescription((prev) =>
+          prev.trim()
+            ? prev
+            : "Google Slides API で構造検証済みの共有テンプレートです。"
+        );
+      } catch (err) {
+        setIsAnalyzing(false);
+        setAnalysisResult(null);
+        if (err instanceof RemoteApiError && err.code === "AUTH_REQUIRED") {
+          setNeedsAuthForAnalyze(true);
+        }
+        setUrlError(
+          err instanceof Error
+            ? err.message
+            : "Google Slides API での解析に失敗しました。"
+        );
+      }
       return;
     }
 
@@ -158,10 +218,10 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
     const t2 = window.setTimeout(() => setAnalysisStepIdx(2), 800);
     const t3 = window.setTimeout(() => {
       setIsAnalyzing(false);
-      setAnalysisResult(result);
+      setAnalysisResult(localValidation);
       setAnalyzedUrl(urlInput.trim());
-      setPageRoles(result.suggestedPages);
-      setBasePrompt(result.suggestedPrompt);
+      setPageRoles(localValidation.suggestedPages);
+      setBasePrompt(localValidation.suggestedPrompt);
       setTitle((prev) =>
         prev.trim() ? prev : "コミュニティ共有 AI スライドテンプレート"
       );
@@ -186,6 +246,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
   };
 
   const updatePageRole = (index: number, value: string) => {
+    setFormError(null);
     const cleanShort =
       value
         .replace(/^P\d+:\s*/i, "")
@@ -200,7 +261,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
     );
   };
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (
       !analysisResult ||
@@ -223,19 +284,29 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
       return;
     }
 
-    onPublish({
-      title: title.trim(),
-      description: description.trim(),
-      categories,
-      theme,
-      googleSlidesUrl: analysisResult.normalizedUrl ?? urlInput.trim(),
-      presentationId: analysisResult.presentationId,
-      antigravityScore: analysisResult.score,
-      pageRoles,
-      basePrompt: basePrompt.trim(),
-    });
-
-    resetAll();
+    setIsPublishing(true);
+    try {
+      await onPublish({
+        title: title.trim(),
+        description: description.trim(),
+        categories,
+        theme,
+        googleSlidesUrl: analysisResult.normalizedUrl ?? urlInput.trim(),
+        presentationId: analysisResult.presentationId,
+        antigravityScore: analysisResult.score,
+        pageRoles: pageRoles.map(({ thumbnailUrl: _thumb, ...rest }) => rest),
+        basePrompt: basePrompt.trim(),
+      });
+      resetAll();
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : "テンプレートの公開中にエラーが発生しました。"
+      );
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   return (
@@ -365,10 +436,23 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
             {urlError && (
               <div
                 role="alert"
-                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700"
+                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
               >
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>{urlError}</span>
+                <div className="inline-flex items-center gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{urlError}</span>
+                </div>
+                {(needsAuthForAnalyze || (dataMode === "remote" && !isAuthenticated)) &&
+                  onSignIn && (
+                    <button
+                      type="button"
+                      onClick={onSignIn}
+                      className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <LogIn className="h-3 w-3" />
+                      <span>Google でログイン</span>
+                    </button>
+                  )}
               </div>
             )}
 
@@ -640,11 +724,21 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                 </button>
                 <button
                   type="submit"
+                  disabled={isPublishing}
                   data-testid="publish-template-btn"
                   className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
                 >
-                  <Rocket className="h-3.5 w-3.5" />
-                  <span>コミュニティに公開する</span>
+                  {isPublishing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>公開中...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Rocket className="h-3.5 w-3.5" />
+                      <span>コミュニティに公開する</span>
+                    </>
+                  )}
                 </button>
               </div>
             </fieldset>

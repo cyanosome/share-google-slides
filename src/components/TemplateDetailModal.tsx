@@ -2,21 +2,24 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
+  FolderPlus,
   Heart,
   Layers,
+  Loader2,
+  LogIn,
   ShieldCheck,
   Sparkles,
   Terminal,
-  AlertCircle,
   X,
 } from "lucide-react";
-import { Template } from "@/types/template";
+import { DataMode, DriveCopyResult, Template } from "@/types/template";
 import {
   buildDynamicAntigravityPrompt,
   convertToTemplatePreviewUrl,
@@ -28,10 +31,14 @@ import { SlideCanvas } from "@/components/SlideCanvas";
 interface TemplateDetailModalProps {
   template: Template | null;
   initialPageIndex?: number;
+  dataMode?: DataMode;
+  isAuthenticated?: boolean;
   onClose: () => void;
   onToggleLike: (templateId: string) => void;
   onCopyPrompt: (templateId: string) => void;
   onOpenExternalDemoNotice: (previewUrl: string, isMockDemo: boolean) => void;
+  onCopyToDrive?: (template: Template) => Promise<DriveCopyResult | null>;
+  onSignIn?: () => void;
 }
 
 type InspectionTab = "slides" | "showcase";
@@ -39,16 +46,24 @@ type InspectionTab = "slides" | "showcase";
 export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   template,
   initialPageIndex = 0,
+  dataMode = "mock",
+  isAuthenticated = false,
   onClose,
   onToggleLike,
   onCopyPrompt,
   onOpenExternalDemoNotice,
+  onCopyToDrive,
+  onSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectionTab>("slides");
   const [selectedSlideIdx, setSelectedSlideIdx] = useState(initialPageIndex);
   const [showcaseSlideIdx, setShowcaseSlideIdx] = useState(0);
   const [userSlideInput, setUserSlideInput] = useState("");
   const [copiedJustNow, setCopiedJustNow] = useState(false);
+  const [isCopyingToDrive, setIsCopyingToDrive] = useState(false);
+  const [copiedDriveResult, setCopiedDriveResult] =
+    useState<DriveCopyResult | null>(null);
+  const [driveCopyError, setDriveCopyError] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const copySessionRef = useRef(0);
   const onCloseRef = useRef(onClose);
@@ -94,6 +109,9 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       );
       setShowcaseSlideIdx(0);
       setUserSlideInput("");
+      setIsCopyingToDrive(false);
+      setCopiedDriveResult(null);
+      setDriveCopyError(null);
     }
   }, [template?.id, initialPageIndex, clearCopyTimer]);
 
@@ -160,6 +178,34 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       templatePreviewUrl,
       Boolean(template.isMockDemo)
     );
+  };
+
+  const handleCopyToDriveClick = async () => {
+    if (!onCopyToDrive) return;
+    setDriveCopyError(null);
+    if (!isAuthenticated) {
+      setDriveCopyError(
+        "自分の Google Drive へ直接複製するには Google ログインが必要です。"
+      );
+      return;
+    }
+
+    setIsCopyingToDrive(true);
+    try {
+      const result = await onCopyToDrive(template);
+      if (result) {
+        setCopiedDriveResult(result);
+        setUserSlideInput(result.googleSlidesUrl);
+      }
+    } catch (err) {
+      setDriveCopyError(
+        err instanceof Error
+          ? err.message
+          : "Google Drive への複製に失敗しました。"
+      );
+    } finally {
+      setIsCopyingToDrive(false);
+    }
   };
 
   const copyWithTextareaFallback = (text: string) => {
@@ -546,26 +592,91 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                       Google Slides を自分の Drive にコピー
                     </h3>
                   </div>
-                  {template.isMockDemo && (
+                  {template.isMockDemo ? (
                     <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
                       Demo URL
+                    </span>
+                  ) : (
+                    <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
+                      Drive 連携
                     </span>
                   )}
                 </div>
 
                 <p className="mt-2 text-xs leading-relaxed text-zinc-600">
-                  テンプレート用プレビュー画面を開き、右上の「テンプレートを使用」から自分の Google Drive に複製してください。
+                  {dataMode === "remote" && !template.isMockDemo
+                    ? "自分の Google Drive に直接複製すると、Step 2 へ新しい Presentation ID が自動反映されます。手動で開く場合は下のプレビューリンクも利用できます。"
+                    : "テンプレート用プレビュー画面を開き、右上の「テンプレートを使用」から自分の Google Drive に複製してください。"}
                 </p>
 
                 <div className="mt-2.5 truncate rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 font-mono text-[10px] text-zinc-500">
                   {templatePreviewUrl}
                 </div>
 
+                {dataMode === "remote" && !template.isMockDemo && onCopyToDrive && (
+                  <div className="mt-3 space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyToDriveClick}
+                      disabled={isCopyingToDrive}
+                      data-testid="copy-to-drive-btn"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      {isCopyingToDrive ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>自分の Google Drive に複製中...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FolderPlus className="h-3.5 w-3.5" />
+                          <span>自分の Google Drive に直接複製 (1-Click)</span>
+                        </>
+                      )}
+                    </button>
+
+                    {driveCopyError && (
+                      <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                        <span>{driveCopyError}</span>
+                        {!isAuthenticated && onSignIn && (
+                          <button
+                            type="button"
+                            onClick={onSignIn}
+                            className="inline-flex w-fit items-center gap-1.5 rounded-md bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800 cursor-pointer"
+                          >
+                            <LogIn className="h-3 w-3" />
+                            <span>Google でログイン</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {copiedDriveResult && (
+                      <div
+                        data-testid="copied-drive-success"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] text-emerald-900"
+                      >
+                        <span className="font-medium">
+                          Drive 複製完了（Step 2 に ID を自動入力済み）
+                        </span>
+                        <a
+                          href={copiedDriveResult.googleSlidesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+                        >
+                          <span>複製を開く ↗</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={handleOpenTemplate}
                   data-testid="open-google-slides-btn"
-                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 cursor-pointer"
+                  className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 cursor-pointer"
                 >
                   <span>Google Slides でテンプレートを開く ↗</span>
                   <ExternalLink className="h-3.5 w-3.5" />

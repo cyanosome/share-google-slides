@@ -1,3 +1,5 @@
+export type DataMode = "mock" | "remote";
+
 export type TemplateCategory =
   | "LT・登壇"
   | "技術解説"
@@ -44,6 +46,9 @@ export interface CommunityUser {
   role: string;
   avatarInitials: string;
   badge: string;
+  email?: string;
+  image?: string;
+  isAuthenticated?: boolean;
 }
 
 export interface SlidePreviewColumn {
@@ -104,6 +109,8 @@ export interface SlidePage {
   aiInstruction: string;
   constraints: SlideConstraints;
   previewData: SlidePreviewData;
+  sourcePageId?: string;
+  thumbnailUrl?: string;
 }
 
 export interface ShowcaseSlidePage {
@@ -160,6 +167,7 @@ export interface UrlAnalysisResult {
   previewUrl: string | null;
   score: number;
   detectedPageCount: number;
+  suggestedTitle?: string;
   summaryText: string;
   checks: UrlCheckDetail[];
   suggestedPages: {
@@ -167,6 +175,9 @@ export interface UrlAnalysisResult {
     roleLabel: string;
     shortLabel: string;
     layoutType: SlideLayoutType;
+    sourcePageId?: string;
+    thumbnailUrl?: string;
+    detectedTitle?: string;
   }[];
   suggestedPrompt: string;
   error?: string;
@@ -185,6 +196,15 @@ export interface CreateTemplateInput {
     roleLabel: string;
     shortLabel: string;
     layoutType: SlideLayoutType;
+    sourcePageId?: string;
+    detectedTitle?: string;
   }[];
   basePrompt: string;
+  authorOverride?: Partial<AuthorProfile> & { email?: string };
+}
+
+export interface DriveCopyResult {
+  presentationId: string;
+  title: string;
+  googleSlidesUrl: string;
 }

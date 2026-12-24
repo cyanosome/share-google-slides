@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RotateCcw, SearchX } from "lucide-react";
+import { signIn, signOut } from "next-auth/react";
+import { AlertCircle, Loader2, RotateCcw, SearchX } from "lucide-react";
 import {
+  CommunityUser,
   CreateTemplateInput,
+  DataMode,
+  DriveCopyResult,
   FilterCategory,
   SortOption,
   Template,
@@ -16,12 +20,28 @@ import { TemplateDetailModal } from "@/components/TemplateDetailModal";
 import { SubmitTemplateModal } from "@/components/SubmitTemplateModal";
 import { ToastContainer, ToastMessage } from "@/components/Toast";
 
-export const SlideCraftApp: React.FC = () => {
-  const user = useMemo(() => templateService.getCurrentUser(), []);
+interface SlideCraftAppProps {
+  initialUser?: CommunityUser;
+  initialDataMode?: DataMode;
+}
+
+export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
+  initialUser,
+  initialDataMode,
+}) => {
+  const dataMode = initialDataMode ?? templateService.getDataMode();
+  const user = useMemo(
+    () => initialUser ?? templateService.getCurrentUser(),
+    [initialUser]
+  );
 
   const [templates, setTemplates] = useState<Template[]>(() =>
-    templateService.getInitialSeedTemplates()
+    dataMode === "remote" ? [] : templateService.getInitialSeedTemplates()
   );
+  const [isLoading, setIsLoading] = useState<boolean>(dataMode === "remote");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [showMockDemos, setShowMockDemos] = useState<boolean>(true);
+
   const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] =
     useState<FilterCategory>("すべて");
@@ -35,10 +55,28 @@ export const SlideCraftApp: React.FC = () => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
-  // Hydrate persisted state (custom templates, likes, copy counts) after mount
+  const loadTemplates = useCallback(async () => {
+    setLoadError(null);
+    if (dataMode === "remote") {
+      setIsLoading(true);
+    }
+    try {
+      const list = await templateService.listTemplates();
+      setTemplates(list);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "テンプレートの読み込みに失敗しました。"
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [dataMode]);
+
   useEffect(() => {
-    setTemplates(templateService.getTemplates());
-  }, []);
+    void loadTemplates();
+  }, [loadTemplates]);
 
   useEffect(() => {
     const timers = toastTimersRef.current;
@@ -75,13 +113,22 @@ export const SlideCraftApp: React.FC = () => {
     setIsSubmitOpen(false);
   }, []);
 
+  const handleSignIn = useCallback(() => {
+    void signIn("google");
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    void signOut();
+  }, []);
+
   const filteredTemplates = useMemo(() => {
     return templateService.filterAndSortTemplates(templates, {
       query,
       category: selectedCategory,
       sortBy,
+      includeMockDemos: showMockDemos,
     });
-  }, [templates, query, selectedCategory, sortBy]);
+  }, [templates, query, selectedCategory, sortBy, showMockDemos]);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) ?? null,
@@ -93,19 +140,51 @@ export const SlideCraftApp: React.FC = () => {
     setSelectedTemplateId(template.id);
   };
 
-  const handleToggleLike = (templateId: string) => {
-    const updated = templateService.toggleLike(templateId);
-    setTemplates(updated);
+  const handleToggleLike = async (templateId: string) => {
+    try {
+      const updated = await templateService.toggleLike(templateId);
+      setTemplates(updated);
+    } catch (err) {
+      pushToast({
+        title: "いいねの更新に失敗しました",
+        description: err instanceof Error ? err.message : undefined,
+        variant: "info",
+      });
+    }
   };
 
-  const handleCopyPrompt = (templateId: string) => {
-    const updated = templateService.incrementCopyCount(templateId);
-    setTemplates(updated);
+  const handleCopyPrompt = async (templateId: string) => {
+    try {
+      const updated = await templateService.incrementCopyCount(templateId);
+      setTemplates(updated);
+      pushToast({
+        title: "Antigravity 用プロンプトをコピーしました",
+        description: "クリップボードに保存し、テンプレートの使用回数を更新しました。",
+        variant: "success",
+      });
+    } catch {
+      pushToast({
+        title: "Antigravity 用プロンプトをコピーしました",
+        description: "クリップボードに保存しました。",
+        variant: "success",
+      });
+    }
+  };
+
+  const handleCopyToDrive = async (
+    template: Template
+  ): Promise<DriveCopyResult | null> => {
+    const result = await templateService.copyTemplateToDrive({
+      presentationId: template.presentationId,
+      googleSlidesUrl: template.googleSlidesUrl,
+      title: template.title,
+    });
     pushToast({
-      title: "Antigravity 用プロンプトをコピーしました",
-      description: "クリップボードに保存し、テンプレートの使用回数を更新しました。",
+      title: "自分の Google Drive に複製しました",
+      description: "新しい Presentation ID を Step 2 のプロンプトに自動設定しました。",
       variant: "success",
     });
+    return result;
   };
 
   const handleOpenExternalDemoNotice = (
@@ -123,9 +202,10 @@ export const SlideCraftApp: React.FC = () => {
     });
   };
 
-  const handlePublishTemplate = (input: CreateTemplateInput) => {
-    const created = templateService.createTemplate(input);
-    setTemplates(templateService.getTemplates());
+  const handlePublishTemplate = async (input: CreateTemplateInput) => {
+    const created = await templateService.createTemplate(input);
+    const updatedList = await templateService.listTemplates();
+    setTemplates(updatedList);
     setSelectedCategory("すべて");
     setQuery("");
     setSortBy("newest");
@@ -141,11 +221,18 @@ export const SlideCraftApp: React.FC = () => {
   const handleResetFilters = () => {
     setQuery("");
     setSelectedCategory("すべて");
+    setShowMockDemos(true);
   };
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-950 flex flex-col">
-      <Header user={user} onOpenSubmit={() => setIsSubmitOpen(true)} />
+      <Header
+        user={user}
+        dataMode={dataMode}
+        onOpenSubmit={() => setIsSubmitOpen(true)}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
 
       <FilterBar
         query={query}
@@ -156,11 +243,37 @@ export const SlideCraftApp: React.FC = () => {
         onSortChange={setSortBy}
         totalCount={templates.length}
         filteredCount={filteredTemplates.length}
+        showMockDemos={showMockDemos}
+        onToggleMockDemos={dataMode === "remote" ? setShowMockDemos : undefined}
       />
 
       {/* Gallery Grid */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-        {filteredTemplates.length === 0 ? (
+        {loadError && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadTemplates()}
+              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              再読み込み
+            </button>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="flex items-center justify-center rounded-2xl border border-zinc-200/80 bg-white py-20 text-xs text-zinc-500">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-900" />
+            <span>テンプレートを読み込んでいます...</span>
+          </div>
+        ) : filteredTemplates.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center">
             <div className="flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-500">
               <SearchX className="h-5 w-5" />
@@ -201,7 +314,7 @@ export const SlideCraftApp: React.FC = () => {
       <footer className="border-t border-zinc-200/80 bg-white py-5">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-zinc-500 sm:flex-row sm:px-6 lg:px-8">
           <span className="font-mono text-[11px]">
-            SlideCraft for Antigravity • Google AI Community MVP Prototype
+            SlideCraft for Antigravity • Google AI Community ({dataMode === "remote" ? "Drive + Supabase" : "MVP Mock"})
           </span>
           <span className="font-mono text-[11px] text-zinc-400">
             Hover cards to scrub slides • Click to copy & build dynamic prompts
@@ -213,15 +326,22 @@ export const SlideCraftApp: React.FC = () => {
       <TemplateDetailModal
         template={selectedTemplate}
         initialPageIndex={selectedInitialPage}
+        dataMode={dataMode}
+        isAuthenticated={Boolean(user.isAuthenticated)}
         onClose={handleCloseDetail}
         onToggleLike={handleToggleLike}
         onCopyPrompt={handleCopyPrompt}
         onOpenExternalDemoNotice={handleOpenExternalDemoNotice}
+        onCopyToDrive={handleCopyToDrive}
+        onSignIn={handleSignIn}
       />
 
       {/* Submission Modal */}
       <SubmitTemplateModal
         isOpen={isSubmitOpen}
+        dataMode={dataMode}
+        isAuthenticated={Boolean(user.isAuthenticated)}
+        onSignIn={handleSignIn}
         onClose={handleCloseSubmit}
         onPublish={handlePublishTemplate}
       />

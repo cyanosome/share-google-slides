@@ -17,8 +17,8 @@ describe("templateService & URL utilities", () => {
     vi.useRealTimers();
   });
 
-  it("loads 7 rich initial seed templates covering all required categories", () => {
-    const templates = templateService.getTemplates();
+  it("loads 7 rich initial seed templates covering all required categories", async () => {
+    const templates = await templateService.listTemplates();
     expect(templates.length).toBe(7);
 
     const allCats = new Set(templates.flatMap((t) => t.categories));
@@ -100,8 +100,8 @@ describe("templateService & URL utilities", () => {
     expect(formatShortPresentationId("short123")).toBe("short123");
   });
 
-  it("builds dynamic Antigravity prompt with placeholder when ID is null and replaces when provided", () => {
-    const tpl = templateService.getTemplates()[0];
+  it("builds dynamic Antigravity prompt with placeholder when ID is null and replaces when provided", async () => {
+    const tpl = (await templateService.listTemplates())[0];
     const promptPlaceholder = buildDynamicAntigravityPrompt(tpl, null);
     expect(promptPlaceholder).toContain("{{YOUR_PRESENTATION_ID}}");
     expect(promptPlaceholder).toContain("P1: Cover / Title");
@@ -115,8 +115,17 @@ describe("templateService & URL utilities", () => {
     expect(promptWithId).not.toContain("{{YOUR_PRESENTATION_ID}}");
   });
 
-  it("filters by category and search query, and sorts properly", () => {
-    const all = templateService.getTemplates();
+  it("filters by category and search query, and sorts properly", async () => {
+    const all = await templateService.listTemplates();
+
+    const realDriveOnly = templateService.filterAndSortTemplates(all, {
+      query: "",
+      category: "すべて",
+      sortBy: "popular",
+      includeMockDemos: false,
+    });
+    expect(realDriveOnly.length).toBe(4);
+    expect(realDriveOnly.every((t) => !t.isMockDemo)).toBe(true);
 
     const darkOnly = templateService.filterAndSortTemplates(all, {
       query: "",
@@ -145,32 +154,32 @@ describe("templateService & URL utilities", () => {
     }
   });
 
-  it("persists likes and copy counts in localStorage and recovers from corrupted JSON", () => {
-    const first = templateService.getTemplates()[0];
+  it("persists likes and copy counts in localStorage and recovers from corrupted JSON", async () => {
+    const first = (await templateService.listTemplates())[0];
     const origLikes = first.likeCount;
     const origCopies = first.copyCount;
 
-    templateService.toggleLike(first.id);
-    let updated = templateService.getTemplateById(first.id)!;
+    await templateService.toggleLike(first.id);
+    let updated = (await templateService.getTemplateById(first.id))!;
     expect(updated.isLiked).toBe(true);
     expect(updated.likeCount).toBe(origLikes + 1);
 
-    templateService.toggleLike(first.id);
-    updated = templateService.getTemplateById(first.id)!;
+    await templateService.toggleLike(first.id);
+    updated = (await templateService.getTemplateById(first.id))!;
     expect(updated.isLiked).toBe(false);
     expect(updated.likeCount).toBe(origLikes);
 
-    templateService.incrementCopyCount(first.id);
-    templateService.incrementCopyCount(first.id);
-    updated = templateService.getTemplateById(first.id)!;
+    await templateService.incrementCopyCount(first.id);
+    await templateService.incrementCopyCount(first.id);
+    updated = (await templateService.getTemplateById(first.id))!;
     expect(updated.copyCount).toBe(origCopies + 2);
 
     // Corrupted JSON fallback
     window.localStorage.setItem("slidecraft_antigravity_state_v1", "{bad json");
-    expect(templateService.getTemplates().length).toBe(7);
+    expect((await templateService.listTemplates()).length).toBe(7);
   });
 
-  it("validates Google Slides URLs in analyzeGoogleSlidesUrl and persists newly created templates", () => {
+  it("validates Google Slides URLs in analyzeGoogleSlidesUrl and persists newly created templates", async () => {
     const invalid = analyzeGoogleSlidesUrl("https://not-google.com/slides/123");
     expect(invalid.valid).toBe(false);
 
@@ -181,7 +190,7 @@ describe("templateService & URL utilities", () => {
     expect(valid.score).toBe(94);
     expect(valid.suggestedPages.length).toBe(5);
 
-    const created = templateService.createTemplate({
+    const created = await templateService.createTemplate({
       title: "テスト新規テンプレート",
       description: "テスト用の説明文です",
       categories: ["技術解説"],
@@ -194,13 +203,13 @@ describe("templateService & URL utilities", () => {
       basePrompt: valid.suggestedPrompt,
     });
 
-    const list = templateService.getTemplates();
+    const list = await templateService.listTemplates();
     expect(list[0].id).toBe(created.id);
     expect(list[0].title).toBe("テスト新規テンプレート");
     expect(list.length).toBe(8);
   });
 
-  it("rejects bare relative paths in analyzeGoogleSlidesUrl, normalizes scheme-less URLs, and guarantees newest sort even with older host clock", () => {
+  it("rejects bare relative paths in analyzeGoogleSlidesUrl, normalizes scheme-less URLs, and guarantees newest sort even with older host clock", async () => {
     expect(analyzeGoogleSlidesUrl("/d/1RelativeOnlyId123/edit").valid).toBe(false);
 
     const noScheme = analyzeGoogleSlidesUrl(
@@ -215,7 +224,7 @@ describe("templateService & URL utilities", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2025-01-15T00:00:00Z"));
 
-    const created = templateService.createTemplate({
+    const created = await templateService.createTemplate({
       title: "2025クロック検証テンプレート",
       description: "時計が過去でも先頭表示されること",
       categories: ["LT・登壇"],
@@ -233,7 +242,7 @@ describe("templateService & URL utilities", () => {
     expect(created.pages[0].roleLabel).toBe("P1: Slide 1");
 
     const sortedNewest = templateService.filterAndSortTemplates(
-      templateService.getTemplates(),
+      await templateService.listTemplates(),
       { query: "", category: "すべて", sortBy: "newest" }
     );
     expect(sortedNewest[0].id).toBe(created.id);

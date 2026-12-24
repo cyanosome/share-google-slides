@@ -22,6 +22,8 @@ interface FilterBarProps {
   onSortChange: (sort: SortOption) => void;
   totalCount: number;
   filteredCount: number;
+  showMockDemos?: boolean;
+  onToggleMockDemos?: (show: boolean) => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -33,6 +35,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onSortChange,
   totalCount,
   filteredCount,
+  showMockDemos = true,
+  onToggleMockDemos,
 }) => {
   return (
     <section className="border-b border-zinc-200/80 bg-white">
@@ -53,7 +57,21 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs text-zinc-500 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-zinc-500 shrink-0">
+            {onToggleMockDemos && (
+              <button
+                type="button"
+                onClick={() => onToggleMockDemos(!showMockDemos)}
+                aria-pressed={!showMockDemos}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  !showMockDemos
+                    ? "border-zinc-950 bg-zinc-950 text-white"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                }`}
+              >
+                {showMockDemos ? "実 Drive のみ表示" : "実 Drive のみ表示中"}
+              </button>
+            )}
             <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1">
               {filteredCount} / {totalCount} templates
             </span>

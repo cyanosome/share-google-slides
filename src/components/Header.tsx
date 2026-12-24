@@ -1,15 +1,31 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Layers, Plus, Sparkles, CheckCircle2 } from "lucide-react";
-import { CommunityUser } from "@/types/template";
+import {
+  CheckCircle2,
+  Layers,
+  LogIn,
+  LogOut,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+import { CommunityUser, DataMode } from "@/types/template";
 
 interface HeaderProps {
   user: CommunityUser;
+  dataMode?: DataMode;
   onOpenSubmit: () => void;
+  onSignIn?: () => void;
+  onSignOut?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ user, onOpenSubmit }) => {
+export const Header: React.FC<HeaderProps> = ({
+  user,
+  dataMode = "mock",
+  onOpenSubmit,
+  onSignIn,
+  onSignOut,
+}) => {
   const [showMemberInfo, setShowMemberInfo] = useState(false);
   const memberBoxRef = useRef<HTMLDivElement>(null);
 
@@ -35,6 +51,8 @@ export const Header: React.FC<HeaderProps> = ({ user, onOpenSubmit }) => {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [showMemberInfo]);
+
+  const showRemoteLoginBtn = dataMode === "remote" && !user.isAuthenticated;
 
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md">
@@ -62,57 +80,91 @@ export const Header: React.FC<HeaderProps> = ({ user, onOpenSubmit }) => {
           </div>
         </div>
 
-        {/* Right: Mock Member Indicator + Primary Submit CTA */}
+        {/* Right: Auth / Member Indicator + Primary Submit CTA */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <div className="relative" ref={memberBoxRef}>
+          {showRemoteLoginBtn ? (
             <button
               type="button"
-              onClick={() => setShowMemberInfo((prev) => !prev)}
-              className="flex items-center gap-2 rounded-full border border-zinc-200/90 bg-zinc-50 px-2 py-1.5 sm:px-2.5 text-left transition-colors hover:border-zinc-300 hover:bg-white cursor-pointer"
-              aria-expanded={showMemberInfo}
-              aria-label={`ログイン中のメンバー: ${user.name}`}
-              title="ログイン中のコミュニティメンバー"
+              onClick={() => onSignIn?.()}
+              data-testid="google-signin-btn"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-800 whitespace-nowrap transition-colors hover:border-zinc-900 hover:bg-zinc-50 cursor-pointer"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 font-mono text-[10px] font-semibold text-white">
-                {user.avatarInitials}
-              </span>
-              <span className="hidden md:flex flex-col leading-none">
-                <span className="text-xs font-medium text-zinc-900">
-                  {user.name}
-                </span>
-                <span className="font-mono text-[10px] text-zinc-500">
-                  {user.handle}
-                </span>
-              </span>
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                aria-hidden="true"
-              />
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Google でログイン</span>
             </button>
-
-            {showMemberInfo && (
-              <div
-                className="absolute right-0 mt-2 w-72 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-sm"
-                role="dialog"
-                aria-label="メンバーセッション情報"
+          ) : (
+            <div className="relative" ref={memberBoxRef}>
+              <button
+                type="button"
+                onClick={() => setShowMemberInfo((prev) => !prev)}
+                className="flex items-center gap-2 rounded-full border border-zinc-200/90 bg-zinc-50 px-2 py-1.5 sm:px-2.5 text-left transition-colors hover:border-zinc-300 hover:bg-white cursor-pointer"
+                aria-expanded={showMemberInfo}
+                aria-label={`ログイン中のメンバー: ${user.name}`}
+                title="ログイン中のコミュニティメンバー"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                      コミュニティメンバーとしてログイン中
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 font-mono text-[10px] font-semibold text-white">
+                  {user.avatarInitials}
+                </span>
+                <span className="hidden md:flex flex-col leading-none">
+                  <span className="text-xs font-medium text-zinc-900">
+                    {user.name}
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {user.handle}
+                  </span>
+                </span>
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                  aria-hidden="true"
+                />
+              </button>
+
+              {showMemberInfo && (
+                <div
+                  className="absolute right-0 mt-2 w-72 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-sm"
+                  role="dialog"
+                  aria-label="メンバーセッション情報"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        {dataMode === "remote"
+                          ? "Google アカウントでログイン中"
+                          : "コミュニティメンバーとしてログイン中"}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                        {user.name} ({user.handle}) としてテンプレートの投稿・いいね・
+                        {dataMode === "remote"
+                          ? "Google Drive 複製が利用できます。"
+                          : "保存が利用できます。"}
+                      </p>
                     </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
-                      {user.name} ({user.handle}) としてテンプレートの投稿・いいね・保存が利用できます。
-                    </p>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10px] text-zinc-500">
+                    <span>
+                      {dataMode === "remote"
+                        ? "Google OAuth + Supabase 接続"
+                        : "MVP Mock Auth • localStorage 永続化有効"}
+                    </span>
+                    {dataMode === "remote" && onSignOut && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMemberInfo(false);
+                          onSignOut();
+                        }}
+                        className="inline-flex items-center gap-1 font-sans font-semibold text-zinc-700 hover:text-zinc-950 cursor-pointer"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>ログアウト</span>
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="mt-2.5 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10px] text-zinc-500">
-                  MVP Mock Auth • localStorage 永続化有効
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           <button
             type="button"

@@ -3,20 +3,36 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, act, within } from "@testing-library/react";
 import { SlideCraftApp } from "@/components/SlideCraftApp";
 import { TemplateDetailModal } from "@/components/TemplateDetailModal";
-import { templateService } from "@/services/templateService";
+import { setTemplateRepositoryForTesting, templateService } from "@/services/templateService";
+import { LocalMockRepository } from "@/repositories/localMockRepository";
+
+const { mockSignIn, mockSignOut } = vi.hoisted(() => ({
+  mockSignIn: vi.fn(),
+  mockSignOut: vi.fn(),
+}));
+
+vi.mock("next-auth/react", () => ({
+  signIn: mockSignIn,
+  signOut: mockSignOut,
+}));
 
 describe("SlideCraftApp end-to-end interactions", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    setTemplateRepositoryForTesting(null);
     vi.restoreAllMocks();
+    mockSignIn.mockReset();
+    mockSignOut.mockReset();
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("renders gallery with 7 seed templates and filters by category and search query", () => {
-    render(<SlideCraftApp />);
+  it("renders gallery with 7 seed templates and filters by category and search query", async () => {
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
 
     const grid = screen.getByTestId("template-gallery-grid");
     expect(within(grid).getAllByRole("article").length).toBe(7);
@@ -39,8 +55,10 @@ describe("SlideCraftApp end-to-end interactions", () => {
     ).toBe(7);
   });
 
-  it("supports interactive slide scrubbing on mouse move and segment click without opening modal", () => {
-    render(<SlideCraftApp />);
+  it("supports interactive slide scrubbing on mouse move and segment click without opening modal", async () => {
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
 
     const card = screen.getByTestId("template-card-tpl-tech-lt-arch");
     const previewTrigger = within(card).getByRole("button", {
@@ -86,18 +104,22 @@ describe("SlideCraftApp end-to-end interactions", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("persists like toggle across remounts", () => {
+  it("persists like toggle across remounts", async () => {
     const { unmount } = render(<SlideCraftApp />);
 
     const likeBtn = screen.getByTestId("like-btn-tpl-dark-eng-study");
     expect(likeBtn).toHaveTextContent("126");
 
-    fireEvent.click(likeBtn);
+    await act(async () => {
+      fireEvent.click(likeBtn);
+    });
     expect(likeBtn).toHaveTextContent("127");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     unmount();
-    render(<SlideCraftApp />);
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
     expect(screen.getByTestId("like-btn-tpl-dark-eng-study")).toHaveTextContent(
       "127"
     );
@@ -136,7 +158,7 @@ describe("SlideCraftApp end-to-end interactions", () => {
     // Step 1: Open template in Google Slides (/template/preview)
     fireEvent.click(within(dialog).getByTestId("open-google-slides-btn"));
     expect(openSpy).toHaveBeenCalledWith(
-      "https://docs.google.com/presentation/d/1DemoTechLTArch001AntigravityDeck/template/preview",
+      "https://docs.google.com/presentation/d/1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g/template/preview",
       "_blank",
       "noopener,noreferrer"
     );
@@ -220,7 +242,9 @@ describe("SlideCraftApp end-to-end interactions", () => {
       target: { value: "最新 Gemini エージェント事例デッキ" },
     });
 
-    fireEvent.click(within(modal).getByTestId("publish-template-btn"));
+    await act(async () => {
+      fireEvent.click(within(modal).getByTestId("publish-template-btn"));
+    });
 
     // Modal closes and new template appears first in gallery grid
     const grid = screen.getByTestId("template-gallery-grid");
@@ -229,8 +253,10 @@ describe("SlideCraftApp end-to-end interactions", () => {
     expect(cards[0]).toHaveTextContent("最新 Gemini エージェント事例デッキ");
   });
 
-  it("supports keyboard navigation and resets URL input when switching between templates", () => {
-    render(<SlideCraftApp />);
+  it("supports keyboard navigation and resets URL input when switching between templates", async () => {
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
 
     // Sort by Antigravity 適合度順 -> 99% (tpl-dark-eng-study) should be first
     const sortSelect = screen.getByLabelText("並び替え");
@@ -282,8 +308,10 @@ describe("SlideCraftApp end-to-end interactions", () => {
     ).toContain("{{YOUR_PRESENTATION_ID}}");
   });
 
-  it("closes header member popover on outside click and Escape, and avoids nested interactive elements in cards", () => {
-    render(<SlideCraftApp />);
+  it("closes header member popover on outside click and Escape, and avoids nested interactive elements in cards", async () => {
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
 
     // Verify no nested interactive elements inside card preview trigger
     const card = screen.getByTestId("template-card-tpl-tech-lt-arch");
@@ -330,9 +358,11 @@ describe("SlideCraftApp end-to-end interactions", () => {
     fireEvent.keyDown(window, { key: "Escape" });
   });
 
-  it("invalidates Step B when Step A URL is edited after analysis and supports raw Presentation ID in Step 2", () => {
+  it("invalidates Step B when Step A URL is edited after analysis and supports raw Presentation ID in Step 2", async () => {
     vi.useFakeTimers();
-    render(<SlideCraftApp />);
+    await act(async () => {
+      render(<SlideCraftApp />);
+    });
 
     // Submit modal: analyze URL, then edit URL -> Step B should reset/require re-analysis
     fireEvent.click(
@@ -400,7 +430,7 @@ describe("SlideCraftApp end-to-end interactions", () => {
     expect(detailModal).toHaveTextContent("1 / 5");
   });
 
-  it("resets SubmitTemplateModal state (inputs, errors, analysis result, and pending timers) when closed via Escape", () => {
+  it("resets SubmitTemplateModal state (inputs, errors, analysis result, and pending timers) when closed via Escape", async () => {
     vi.useFakeTimers();
     render(<SlideCraftApp />);
 
@@ -454,7 +484,9 @@ describe("SlideCraftApp end-to-end interactions", () => {
 
     // Also trigger formError before pressing Escape
     fireEvent.change(titleInput, { target: { value: "" } });
-    fireEvent.click(within(modal).getByTestId("publish-template-btn"));
+    await act(async () => {
+      fireEvent.click(within(modal).getByTestId("publish-template-btn"));
+    });
     expect(within(modal).getByRole("alert")).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -752,6 +784,146 @@ describe("SlideCraftApp end-to-end interactions", () => {
 
     expect(screen.getByTestId("copy-prompt-btn")).toHaveTextContent(
       "Antigravity 用プロンプトをコピー"
+    );
+  });
+
+  it("supports remote mode Google sign-in UI, 1-click Drive copy auto-fill, and remote Slide analysis", async () => {
+    setTemplateRepositoryForTesting(new LocalMockRepository());
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/drive/copy") {
+        return new Response(
+          JSON.stringify({
+            presentationId: "1CopiedRemoteDriveDeck99999",
+            title: "Tech LT & アーキテクチャ解説 (SlideCraft Copy)",
+            googleSlidesUrl:
+              "https://docs.google.com/presentation/d/1CopiedRemoteDriveDeck99999/edit",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "/api/slides/analyze") {
+        return new Response(
+          JSON.stringify({
+            valid: true,
+            presentationId: "1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g",
+            normalizedUrl:
+              "https://docs.google.com/presentation/d/1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g/edit",
+            previewUrl:
+              "https://docs.google.com/presentation/d/1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g/template/preview",
+            score: 97,
+            detectedPageCount: 5,
+            suggestedTitle: "実Slides API取得タイトル",
+            summaryText:
+              "Antigravity Ready スコア: 97/100（Slides API で 5 ページ検出）",
+            checks: [
+              {
+                label: "タイトル・本文プレースホルダー検出",
+                status: "passed",
+                detail: "5/5 スライドで要素を確認",
+              },
+            ],
+            suggestedPages: [
+              {
+                pageNumber: 1,
+                roleLabel: "P1: Cover / Title",
+                shortLabel: "Cover",
+                layoutType: "cover",
+              },
+            ],
+            suggestedPrompt: "Slides API から生成されたプロンプト",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Unauthenticated remote mode shows Google sign-in button
+    const { unmount } = render(
+      <SlideCraftApp
+        initialDataMode="remote"
+        initialUser={{
+          name: "ゲスト",
+          handle: "未ログイン",
+          role: "Guest",
+          avatarInitials: "?",
+          badge: "Sign in",
+          isAuthenticated: false,
+        }}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const signInBtn = screen.getByTestId("google-signin-btn");
+    fireEvent.click(signInBtn);
+    expect(mockSignIn).toHaveBeenCalledWith("google");
+    unmount();
+
+    // 2. Authenticated remote mode: 1-click Drive copy auto-fills Step 2
+    await act(async () => {
+      render(
+        <SlideCraftApp
+          initialDataMode="remote"
+          initialUser={{
+            name: "Abuku Dev",
+            handle: "@abukuking",
+            role: "Google AI Community Member",
+            avatarInitials: "AD",
+            badge: "Google Connected",
+            email: "abukuking@gmail.com",
+            isAuthenticated: true,
+          }}
+        />
+      );
+    });
+
+    const card = screen.getByTestId("template-card-tpl-tech-lt-arch");
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: /Tech LT & アーキテクチャ解説 を詳しく見る/,
+      })
+    );
+
+    const dialog = screen.getByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId("copy-to-drive-btn"));
+    });
+
+    expect(
+      within(dialog).getByTestId("copied-drive-success")
+    ).toBeInTheDocument();
+    expect(within(dialog).getByTestId("detected-id-badge")).toHaveTextContent(
+      "ID 検出済み: 1CopiedR..."
+    );
+    expect(
+      within(dialog).getByTestId("dynamic-prompt-output").textContent
+    ).toContain("1CopiedRemoteDriveDeck99999");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // 3. Remote SubmitTemplateModal calls /api/slides/analyze and populates suggestedTitle
+    fireEvent.click(
+      screen.getByRole("button", { name: /テンプレートを投稿する/ })
+    );
+    const submitModal = screen.getByRole("dialog");
+    fireEvent.click(
+      within(submitModal).getByRole("button", { name: "サンプル URL を入力" })
+    );
+    await act(async () => {
+      fireEvent.click(within(submitModal).getByTestId("analyze-url-btn"));
+    });
+
+    expect(
+      within(submitModal).getByTestId("analysis-result-card")
+    ).toHaveTextContent("Antigravity Ready スコア: 97/100");
+    expect(within(submitModal).getByLabelText("テンプレートタイトル")).toHaveValue(
+      "実Slides API取得タイトル"
     );
   });
 });
