@@ -577,7 +577,7 @@ const TemplateDetailModalBody: React.FC<TemplateDetailModalBodyProps> = ({
 
                 <p className="mt-2 text-xs leading-relaxed text-zinc-600">
                   {dataMode === "remote" && !template.isMockDemo
-                    ? "自分の Google Drive に直接複製すると、Step 2 へ新しい Presentation ID が自動反映されます。手動で開く場合は下のプレビューリンクも利用できます。"
+                    ? "ログイン不要でテンプレートを開いて「テンプレートを使用」から複製できます。Google ログイン済みの場合は、下のボタンから自分の Drive へ直接複製し Step 2 に ID を自動反映できます。"
                     : "テンプレート用プレビュー画面を開き、右上の「テンプレートを使用」から自分の Google Drive に複製してください。"}
                 </p>
 
@@ -585,14 +585,24 @@ const TemplateDetailModalBody: React.FC<TemplateDetailModalBodyProps> = ({
                   {templatePreviewUrl}
                 </div>
 
+                <button
+                  type="button"
+                  onClick={handleOpenTemplate}
+                  data-testid="open-google-slides-btn"
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 cursor-pointer"
+                >
+                  <span>Google Slides でテンプレートを開く ↗</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+
                 {dataMode === "remote" && !template.isMockDemo && onCopyToDrive && (
-                  <div className="mt-3 space-y-2">
+                  <div className="mt-2.5 space-y-2">
                     <button
                       type="button"
                       onClick={handleCopyToDriveClick}
                       disabled={isCopyingToDrive}
                       data-testid="copy-to-drive-btn"
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 disabled:opacity-60 cursor-pointer"
                     >
                       {isCopyingToDrive ? (
                         <>
@@ -643,16 +653,6 @@ const TemplateDetailModalBody: React.FC<TemplateDetailModalBodyProps> = ({
                     )}
                   </div>
                 )}
-
-                <button
-                  type="button"
-                  onClick={handleOpenTemplate}
-                  data-testid="open-google-slides-btn"
-                  className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 cursor-pointer"
-                >
-                  <span>Google Slides でテンプレートを開く ↗</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </button>
               </div>
 
               {/* Step 2: Dynamic Prompt Builder */}

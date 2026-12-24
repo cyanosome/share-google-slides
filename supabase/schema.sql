@@ -1,4 +1,4 @@
--- SlideCraft for Antigravity — Supabase PostgreSQL Schema
+-- Share-Slides for Antigravity — Supabase PostgreSQL Schema
 -- Run this SQL once in Supabase Dashboard -> SQL Editor.
 
 create table if not exists public.templates (
@@ -45,6 +45,7 @@ create or replace function public.toggle_template_like(
 returns table (liked boolean, like_count integer)
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 declare
   v_exists boolean;
@@ -88,6 +89,7 @@ create or replace function public.increment_template_copy(
 returns integer
 language plpgsql
 security definer
+set search_path = public, pg_temp
 as $$
 declare
   v_next_count integer;
@@ -104,3 +106,14 @@ $$;
 -- Restrict direct anon/authenticated browser access (server-only via SUPABASE_SECRET_KEY)
 alter table public.templates enable row level security;
 alter table public.template_likes enable row level security;
+
+-- Grant explicit privileges for server-side service_role and restrict RPCs to service_role
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table public.templates to service_role;
+grant select, insert, update, delete on table public.template_likes to service_role;
+
+revoke all on function public.toggle_template_like(text, text) from public, anon, authenticated;
+grant execute on function public.toggle_template_like(text, text) to service_role;
+
+revoke all on function public.increment_template_copy(text) from public, anon, authenticated;
+grant execute on function public.increment_template_copy(text) to service_role;
