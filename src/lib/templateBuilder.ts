@@ -168,7 +168,7 @@ export function createPagesForSubmission(
             "各セクションの文字数制限を守り視認性を最大化する",
             "生成後は詳細を確認し、そのまま登壇・共有に活用する",
           ],
-          ctaLabel: `Shared via SlideCraft • ${authorHandle}`,
+          ctaLabel: `Shared via Share-Slides • ${authorHandle}`,
         },
       };
     }

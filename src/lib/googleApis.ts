@@ -260,7 +260,7 @@ export async function copyGoogleDriveFile(
   title?: string
 ): Promise<DriveCopyResult> {
   const copyName = title?.trim()
-    ? `${title.trim()} (SlideCraft Copy)`
+    ? `${title.trim()} (Share-Slides Copy)`
     : undefined;
 
   const res = await fetch(

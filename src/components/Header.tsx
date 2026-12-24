@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-sm sm:text-base font-bold tracking-tight text-zinc-950 truncate">
-                SlideCraft
+                Share-Slides
               </span>
               <span className="hidden sm:inline-block font-mono text-[11px] font-medium text-zinc-500">
                 for Antigravity

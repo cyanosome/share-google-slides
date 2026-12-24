@@ -368,7 +368,7 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
       <footer className="border-t border-zinc-200/80 bg-white py-5">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-zinc-500 sm:flex-row sm:px-6 lg:px-8">
           <span className="font-mono text-[11px]">
-            SlideCraft for Antigravity • Google AI Community (
+            Share-Slides for Antigravity • Google AI Community (
             {dataMode === "remote" ? "Drive + Supabase" : "MVP Mock"})
           </span>
           <span className="font-mono text-[11px] text-zinc-400">
