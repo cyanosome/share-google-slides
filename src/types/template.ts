@@ -1,3 +1,5 @@
+export type DataMode = "mock" | "remote";
+
 export type TemplateCategory =
   | "LT・登壇"
   | "技術解説"
@@ -5,11 +7,11 @@ export type TemplateCategory =
   | "勉強会"
   | "ダークモード";
 
-export type FilterCategory = "すべて" | TemplateCategory;
+export type FilterCategory = "すべて" | string;
 
 export type DesignTheme = "ライト" | "ダーク" | "テック" | "ミニマル";
 
-export type SortOption = "popular" | "newest" | "compatibility";
+export type SortOption = "popular" | "newest";
 
 export type SlideLayoutType =
   | "cover"
@@ -19,7 +21,8 @@ export type SlideLayoutType =
   | "diagram"
   | "code"
   | "timeline"
-  | "summary";
+  | "summary"
+  | "custom";
 
 export type TemplateVisualStyle =
   | "tech-blueprint"
@@ -29,6 +32,16 @@ export type TemplateVisualStyle =
   | "community-workshop"
   | "slate-telemetry"
   | "bold-lightning";
+
+export type PromptTone = "tech_lt" | "pitch" | "workshop" | "report";
+
+export interface PromptBuilderOptions {
+  tone: PromptTone;
+  preserveLayout: boolean;
+  noNewElements: boolean;
+  replaceInPlace: boolean;
+  conciseBullets: boolean;
+}
 
 export interface AuthorProfile {
   name: string;
@@ -44,6 +57,9 @@ export interface CommunityUser {
   role: string;
   avatarInitials: string;
   badge: string;
+  email?: string;
+  image?: string;
+  isAuthenticated?: boolean;
 }
 
 export interface SlidePreviewColumn {
@@ -104,6 +120,9 @@ export interface SlidePage {
   aiInstruction: string;
   constraints: SlideConstraints;
   previewData: SlidePreviewData;
+  sourcePageId?: string;
+  thumbnailUrl?: string;
+  detectedElementsCount?: number;
 }
 
 export interface ShowcaseSlidePage {
@@ -130,12 +149,12 @@ export interface Template {
   description: string;
   author: AuthorProfile;
   categories: TemplateCategory[];
-  theme: DesignTheme;
+  /** @deprecated Absorbed into tags; kept optional for backward compatibility */
+  theme?: DesignTheme | string;
   visualStyle: TemplateVisualStyle;
   googleSlidesUrl: string;
   presentationId: string;
   isMockDemo?: boolean;
-  antigravityScore: number;
   slideCount: number;
   copyCount: number;
   likeCount: number;
@@ -153,21 +172,27 @@ export interface UrlCheckDetail {
   detail: string;
 }
 
+export interface SuggestedSlidePage {
+  pageNumber: number;
+  roleLabel: string;
+  shortLabel: string;
+  layoutType: SlideLayoutType;
+  sourcePageId?: string;
+  thumbnailUrl?: string;
+  detectedTitle?: string;
+  detectedElementsCount?: number;
+}
+
 export interface UrlAnalysisResult {
   valid: boolean;
   presentationId: string | null;
   normalizedUrl?: string | null;
   previewUrl: string | null;
-  score: number;
   detectedPageCount: number;
+  suggestedTitle?: string;
   summaryText: string;
   checks: UrlCheckDetail[];
-  suggestedPages: {
-    pageNumber: number;
-    roleLabel: string;
-    shortLabel: string;
-    layoutType: SlideLayoutType;
-  }[];
+  suggestedPages: SuggestedSlidePage[];
   suggestedPrompt: string;
   error?: string;
 }
@@ -175,16 +200,27 @@ export interface UrlAnalysisResult {
 export interface CreateTemplateInput {
   title: string;
   description: string;
-  categories: TemplateCategory[];
-  theme: DesignTheme;
+  categories?: TemplateCategory[];
+  tags: string[];
+  /** @deprecated Absorbed into tags; kept optional for backward compatibility */
+  theme?: DesignTheme;
   googleSlidesUrl: string;
   presentationId: string;
-  antigravityScore: number;
   pageRoles: {
     pageNumber: number;
     roleLabel: string;
     shortLabel: string;
     layoutType: SlideLayoutType;
+    sourcePageId?: string;
+    detectedTitle?: string;
+    detectedElementsCount?: number;
   }[];
   basePrompt: string;
+  authorOverride?: Partial<AuthorProfile> & { email?: string };
+}
+
+export interface DriveCopyResult {
+  presentationId: string;
+  title: string;
+  googleSlidesUrl: string;
 }

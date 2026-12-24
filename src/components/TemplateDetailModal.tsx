@@ -1,71 +1,99 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
+  FolderPlus,
   Heart,
   Layers,
-  ShieldCheck,
+  Loader2,
+  LogIn,
   Sparkles,
   Terminal,
-  AlertCircle,
   X,
 } from "lucide-react";
-import { Template } from "@/types/template";
+import { SlideCanvas } from "@/components/SlideCanvas";
+import { SlidePreviewFrame } from "@/components/SlidePreviewFrame";
+import { formatTagWithHash, getEffectiveTemplateTags } from "@/lib/tagUtils";
 import {
   buildDynamicAntigravityPrompt,
   convertToTemplatePreviewUrl,
   extractPresentationId,
   formatShortPresentationId,
 } from "@/services/templateService";
-import { SlideCanvas } from "@/components/SlideCanvas";
+import { DataMode, DriveCopyResult, Template } from "@/types/template";
 
 interface TemplateDetailModalProps {
   template: Template | null;
   initialPageIndex?: number;
+  dataMode?: DataMode;
+  isAuthenticated?: boolean;
   onClose: () => void;
   onToggleLike: (templateId: string) => void;
   onCopyPrompt: (templateId: string) => void;
   onOpenExternalDemoNotice: (previewUrl: string, isMockDemo: boolean) => void;
+  onCopyToDrive?: (template: Template) => Promise<DriveCopyResult | null>;
+  onSignIn?: () => void;
 }
 
 type InspectionTab = "slides" | "showcase";
 
-export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
+export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = (props) => {
+  if (!props.template) return null;
+  return (
+    <TemplateDetailModalBody
+      key={props.template.id}
+      {...props}
+      template={props.template}
+    />
+  );
+};
+
+interface TemplateDetailModalBodyProps extends TemplateDetailModalProps {
+  template: Template;
+}
+
+const TemplateDetailModalBody: React.FC<TemplateDetailModalBodyProps> = ({
   template,
   initialPageIndex = 0,
+  dataMode = "mock",
+  isAuthenticated = false,
   onClose,
   onToggleLike,
   onCopyPrompt,
   onOpenExternalDemoNotice,
+  onCopyToDrive,
+  onSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectionTab>("slides");
-  const [selectedSlideIdx, setSelectedSlideIdx] = useState(initialPageIndex);
+  const [selectedSlideIdx, setSelectedSlideIdx] = useState(() =>
+    Math.min(
+      Math.max(0, initialPageIndex),
+      Math.max(0, template.pages.length - 1)
+    )
+  );
   const [showcaseSlideIdx, setShowcaseSlideIdx] = useState(0);
   const [userSlideInput, setUserSlideInput] = useState("");
   const [copiedJustNow, setCopiedJustNow] = useState(false);
+  const [isCopyingToDrive, setIsCopyingToDrive] = useState(false);
+  const [copiedDriveResult, setCopiedDriveResult] =
+    useState<DriveCopyResult | null>(null);
+  const [driveCopyError, setDriveCopyError] = useState<string | null>(null);
+
   const copyTimerRef = useRef<number | null>(null);
-  const copySessionRef = useRef(0);
   const onCloseRef = useRef(onClose);
   const activeTabRef = useRef(activeTab);
-  const pageCountRef = useRef(template?.pages.length ?? 0);
+  const pageCountRef = useRef(template.pages.length);
 
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    activeTabRef.current = activeTab;
-  }, [activeTab]);
-
-  useEffect(() => {
-    pageCountRef.current = template?.pages.length ?? 0;
-  }, [template?.pages.length]);
+  onCloseRef.current = onClose;
+  activeTabRef.current = activeTab;
+  pageCountRef.current = template.pages.length;
 
   const clearCopyTimer = useCallback(() => {
     if (copyTimerRef.current !== null) {
@@ -78,29 +106,8 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
     return () => clearCopyTimer();
   }, [clearCopyTimer]);
 
-  // Sync page selection, reset slide URL input, and clear any active copy timer on template change/close
+  // Lock background scroll and handle keyboard navigation while modal is mounted
   useEffect(() => {
-    copySessionRef.current += 1;
-    clearCopyTimer();
-    setCopiedJustNow(false);
-
-    if (template) {
-      setActiveTab("slides");
-      setSelectedSlideIdx(
-        Math.min(
-          Math.max(0, initialPageIndex),
-          Math.max(0, template.pages.length - 1)
-        )
-      );
-      setShowcaseSlideIdx(0);
-      setUserSlideInput("");
-    }
-  }, [template?.id, initialPageIndex, clearCopyTimer]);
-
-  // Lock background scroll and handle keyboard navigation while modal is open
-  const isModalOpen = Boolean(template);
-  useEffect(() => {
-    if (!isModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -130,19 +137,10 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isModalOpen]);
+  }, []);
 
-  const parsedInput = useMemo(
-    () => extractPresentationId(userSlideInput),
-    [userSlideInput]
-  );
-
-  const generatedPrompt = useMemo(() => {
-    if (!template) return "";
-    return buildDynamicAntigravityPrompt(template, parsedInput.id);
-  }, [template, parsedInput.id]);
-
-  if (!template) return null;
+  const parsedInput = extractPresentationId(userSlideInput);
+  const generatedPrompt = buildDynamicAntigravityPrompt(template, parsedInput.id);
 
   const pages = template.pages;
   const activePage = pages[selectedSlideIdx] ?? pages[0];
@@ -153,6 +151,7 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   const templatePreviewUrl = convertToTemplatePreviewUrl(
     template.googleSlidesUrl
   );
+  const displayTags = getEffectiveTemplateTags(template);
 
   const handleOpenTemplate = () => {
     window.open(templatePreviewUrl, "_blank", "noopener,noreferrer");
@@ -160,6 +159,34 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       templatePreviewUrl,
       Boolean(template.isMockDemo)
     );
+  };
+
+  const handleCopyToDriveClick = async () => {
+    if (!onCopyToDrive) return;
+    setDriveCopyError(null);
+    if (!isAuthenticated) {
+      setDriveCopyError(
+        "自分の Google Drive へ直接複製するには Google ログインが必要です。"
+      );
+      return;
+    }
+
+    setIsCopyingToDrive(true);
+    try {
+      const result = await onCopyToDrive(template);
+      if (result) {
+        setCopiedDriveResult(result);
+        setUserSlideInput(result.googleSlidesUrl);
+      }
+    } catch (err) {
+      setDriveCopyError(
+        err instanceof Error
+          ? err.message
+          : "Google Drive への複製に失敗しました。"
+      );
+    } finally {
+      setIsCopyingToDrive(false);
+    }
   };
 
   const copyWithTextareaFallback = (text: string) => {
@@ -174,8 +201,6 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   };
 
   const handleCopyPromptClick = async () => {
-    const sessionAtClick = copySessionRef.current;
-    const templateIdAtClick = template.id;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(generatedPrompt);
@@ -186,13 +211,10 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       try {
         copyWithTextareaFallback(generatedPrompt);
       } catch {
-        // Fallback or clipboard blocked; still record copy event for MVP UX
+        // Fallback or clipboard blocked; still record copy event for UX
       }
     }
-    onCopyPrompt(templateIdAtClick);
-    if (copySessionRef.current !== sessionAtClick) {
-      return;
-    }
+    onCopyPrompt(template.id);
     setCopiedJustNow(true);
     clearCopyTimer();
     copyTimerRef.current = window.setTimeout(() => {
@@ -203,7 +225,7 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 sm:p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="detail-modal-title"
@@ -216,22 +238,15 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
         {/* Modal Top Bar */}
         <div className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-4 sm:px-6">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800">
-                <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                Antigravity Ready {template.antigravityScore}%
-              </span>
-              {template.categories.map((cat) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {displayTags.map((tag) => (
                 <span
-                  key={cat}
-                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600"
+                  key={tag}
+                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-600"
                 >
-                  {cat}
+                  {formatTagWithHash(tag)}
                 </span>
               ))}
-              <span className="font-mono text-[11px] text-zinc-400">
-                Theme: {template.theme}
-              </span>
             </div>
 
             <h2
@@ -336,12 +351,13 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                 <div>
                   {/* Large Main Preview (100% unobstructed) */}
                   <div className="relative overflow-hidden rounded-xl border border-zinc-200 bg-white">
-                    <SlideCanvas
+                    <SlidePreviewFrame
+                      presentationId={template.presentationId}
                       visualStyle={template.visualStyle}
-                      layoutType={activePage.layoutType}
-                      pageNumber={activePage.pageNumber}
+                      page={activePage}
                       totalPages={pages.length}
-                      data={activePage.previewData}
+                      dataMode={dataMode}
+                      isMockDemo={template.isMockDemo}
                     />
                   </div>
 
@@ -424,23 +440,25 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                             key={page.id}
                             type="button"
                             onClick={() => setSelectedSlideIdx(idx)}
-                            className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-all cursor-pointer ${
+                            className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-colors cursor-pointer ${
                               isSelected
                                 ? "border-zinc-950 ring-2 ring-zinc-950/15 bg-white"
                                 : "border-zinc-200 bg-white hover:border-zinc-300"
                             }`}
                           >
-                            <div className="border-b border-zinc-100">
-                              <SlideCanvas
+                            <div className="w-full border-b border-zinc-100">
+                              <SlidePreviewFrame
+                                presentationId={template.presentationId}
                                 visualStyle={template.visualStyle}
-                                layoutType={page.layoutType}
-                                pageNumber={page.pageNumber}
+                                page={page}
                                 totalPages={pages.length}
-                                data={page.previewData}
+                                dataMode={dataMode}
+                                isMockDemo={template.isMockDemo}
+                                compact
                               />
                             </div>
-                            <div className="px-2 py-1.5">
-                              <div className="flex items-center justify-between">
+                            <div className="px-2 py-1.5 w-full">
+                              <div className="flex items-center justify-between gap-1">
                                 <span className="font-mono text-[10px] font-semibold text-zinc-900">
                                   P{page.pageNumber}
                                 </span>
@@ -546,15 +564,21 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                       Google Slides を自分の Drive にコピー
                     </h3>
                   </div>
-                  {template.isMockDemo && (
+                  {template.isMockDemo ? (
                     <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
                       Demo URL
+                    </span>
+                  ) : (
+                    <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
+                      Drive 連携
                     </span>
                   )}
                 </div>
 
                 <p className="mt-2 text-xs leading-relaxed text-zinc-600">
-                  テンプレート用プレビュー画面を開き、右上の「テンプレートを使用」から自分の Google Drive に複製してください。
+                  {dataMode === "remote" && !template.isMockDemo
+                    ? "ログイン不要でテンプレートを開いて「テンプレートを使用」から複製できます。Google ログイン済みの場合は、下のボタンから自分の Drive へ直接複製し Step 2 に ID を自動反映できます。"
+                    : "テンプレート用プレビュー画面を開き、右上の「テンプレートを使用」から自分の Google Drive に複製してください。"}
                 </p>
 
                 <div className="mt-2.5 truncate rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 font-mono text-[10px] text-zinc-500">
@@ -565,11 +589,70 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                   type="button"
                   onClick={handleOpenTemplate}
                   data-testid="open-google-slides-btn"
-                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 cursor-pointer"
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 cursor-pointer"
                 >
                   <span>Google Slides でテンプレートを開く ↗</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </button>
+
+                {dataMode === "remote" && !template.isMockDemo && onCopyToDrive && (
+                  <div className="mt-2.5 space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyToDriveClick}
+                      disabled={isCopyingToDrive}
+                      data-testid="copy-to-drive-btn"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:border-zinc-950 hover:bg-zinc-50 disabled:opacity-60 cursor-pointer"
+                    >
+                      {isCopyingToDrive ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>自分の Google Drive に複製中...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FolderPlus className="h-3.5 w-3.5" />
+                          <span>自分の Google Drive に直接複製 (1-Click)</span>
+                        </>
+                      )}
+                    </button>
+
+                    {driveCopyError && (
+                      <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                        <span>{driveCopyError}</span>
+                        {!isAuthenticated && onSignIn && (
+                          <button
+                            type="button"
+                            onClick={onSignIn}
+                            className="inline-flex w-fit items-center gap-1.5 rounded-md bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800 cursor-pointer"
+                          >
+                            <LogIn className="h-3 w-3" />
+                            <span>Google でログイン</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {copiedDriveResult && (
+                      <div
+                        data-testid="copied-drive-success"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] text-emerald-900"
+                      >
+                        <span className="font-medium">
+                          Drive 複製完了（Step 2 に ID を自動入力済み）
+                        </span>
+                        <a
+                          href={copiedDriveResult.googleSlidesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+                        >
+                          <span>複製を開く ↗</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Step 2: Dynamic Prompt Builder */}

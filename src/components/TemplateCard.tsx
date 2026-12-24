@@ -1,18 +1,21 @@
 "use client";
 
 import React, { useState } from "react";
-import { Copy, Heart, Layers, ShieldCheck } from "lucide-react";
-import { Template } from "@/types/template";
-import { SlideCanvas } from "@/components/SlideCanvas";
+import { Copy, Heart, Layers } from "lucide-react";
+import { SlidePreviewFrame } from "@/components/SlidePreviewFrame";
+import { formatTagWithHash, getEffectiveTemplateTags } from "@/lib/tagUtils";
+import { DataMode, Template } from "@/types/template";
 
 interface TemplateCardProps {
   template: Template;
+  dataMode?: DataMode;
   onSelect: (template: Template, initialPageIndex: number) => void;
   onToggleLike: (templateId: string) => void;
 }
 
-export const TemplateCard: React.FC<TemplateCardProps> = ({
+const TemplateCardComponent: React.FC<TemplateCardProps> = ({
   template,
+  dataMode = "mock",
   onSelect,
   onToggleLike,
 }) => {
@@ -22,17 +25,21 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   const pages = template.pages;
   const totalPages = pages.length;
   const activeIndex = Math.min(
-    totalPages - 1,
+    Math.max(0, totalPages - 1),
     Math.max(0, hoverIndex ?? pinnedIndex)
   );
   const activePage = pages[activeIndex] ?? pages[0];
   const isScrubbing = hoverIndex !== null;
+  const displayTags = getEffectiveTemplateTags(template).slice(0, 3);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (totalPages <= 1) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const ratio = Math.min(0.9999, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const ratio = Math.min(
+      0.9999,
+      Math.max(0, (e.clientX - rect.left) / rect.width)
+    );
     const nextIdx = Math.floor(ratio * totalPages);
     if (nextIdx !== hoverIndex) {
       setHoverIndex(nextIdx);
@@ -46,7 +53,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   return (
     <article
       data-testid={`template-card-${template.id}`}
-      className="group flex flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white transition-all duration-200 hover:border-zinc-300 hover:-translate-y-0.5"
+      className="group flex flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white transition-colors duration-150 hover:border-zinc-300"
     >
       {/* Interactive Scrubbing Preview Canvas + Unobstructed Scrubber Strip */}
       <div className="border-b border-zinc-200/70 bg-white">
@@ -66,12 +73,13 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
           className="relative cursor-pointer bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900"
         >
           {activePage && (
-            <SlideCanvas
+            <SlidePreviewFrame
+              presentationId={template.presentationId}
               visualStyle={template.visualStyle}
-              layoutType={activePage.layoutType}
-              pageNumber={activePage.pageNumber}
+              page={activePage}
               totalPages={totalPages}
-              data={activePage.previewData}
+              dataMode={dataMode}
+              isMockDemo={template.isMockDemo}
             />
           )}
         </div>
@@ -93,7 +101,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
                   className="group/seg flex-1 py-1 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-900 rounded-sm"
                 >
                   <div
-                    className={`h-[3px] w-full rounded-full transition-all duration-150 ${
+                    className={`h-[3px] w-full rounded-full transition-colors duration-150 ${
                       isActive
                         ? "bg-zinc-950"
                         : "bg-zinc-300/80 group-hover/seg:bg-zinc-500"
@@ -125,21 +133,24 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
         className="flex flex-1 flex-col justify-between p-4 cursor-pointer"
       >
         <div>
-          {/* Badges Row */}
+          {/* Unified Tags Row */}
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600 whitespace-nowrap">
-                {template.categories[0]}
-              </span>
-              <span className="font-mono text-[11px] text-zinc-400 whitespace-nowrap">
-                {template.theme}
-              </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {displayTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] font-medium text-zinc-600 whitespace-nowrap"
+                >
+                  {formatTagWithHash(tag)}
+                </span>
+              ))}
             </div>
 
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 font-mono text-[10.5px] font-medium text-emerald-800 whitespace-nowrap">
-              <ShieldCheck className="h-3 w-3 text-emerald-600" />
-              Antigravity Ready {template.antigravityScore}%
-            </span>
+            {!template.isMockDemo && (
+              <span className="shrink-0 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-sky-700 whitespace-nowrap">
+                Drive
+              </span>
+            )}
           </div>
 
           {/* Title & Description */}
@@ -210,3 +221,6 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     </article>
   );
 };
+
+export const TemplateCard = React.memo(TemplateCardComponent);
+TemplateCard.displayName = "TemplateCard";

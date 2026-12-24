@@ -2,15 +2,17 @@
 
 import React from "react";
 import { ArrowUpDown, Search, X } from "lucide-react";
+import { formatTagWithHash } from "@/lib/tagUtils";
 import { FilterCategory, SortOption } from "@/types/template";
 
-export const FILTER_CATEGORIES: FilterCategory[] = [
-  "すべて",
+export const DEFAULT_FILTER_TAGS: string[] = [
   "LT・登壇",
   "技術解説",
   "プロダクトピッチ",
   "勉強会",
   "ダークモード",
+  "ライト",
+  "ダーク",
 ];
 
 interface FilterBarProps {
@@ -22,6 +24,9 @@ interface FilterBarProps {
   onSortChange: (sort: SortOption) => void;
   totalCount: number;
   filteredCount: number;
+  filterTags?: string[];
+  showMockDemos?: boolean;
+  onToggleMockDemos?: (show: boolean) => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -33,7 +38,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onSortChange,
   totalCount,
   filteredCount,
+  filterTags = DEFAULT_FILTER_TAGS,
+  showMockDemos = true,
+  onToggleMockDemos,
 }) => {
+  const pills: FilterCategory[] = ["すべて", ...filterTags];
+
   return (
     <section className="border-b border-zinc-200/80 bg-white">
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
@@ -53,23 +63,39 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs text-zinc-500 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-zinc-500 shrink-0">
+            {onToggleMockDemos && (
+              <button
+                type="button"
+                onClick={() => onToggleMockDemos(!showMockDemos)}
+                aria-pressed={!showMockDemos}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  !showMockDemos
+                    ? "border-zinc-950 bg-zinc-950 text-white"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                }`}
+              >
+                {showMockDemos ? "実 Drive のみ表示" : "実 Drive のみ表示中"}
+              </button>
+            )}
             <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1">
               {filteredCount} / {totalCount} templates
             </span>
           </div>
         </div>
 
-        {/* Search + Filter Pills + Sort Controls */}
+        {/* Search + Unified Tag Filter Pills + Sort Controls */}
         <div className="mt-6 flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Category Pills */}
+          {/* Tag Filter Pills */}
           <div
             className="flex flex-wrap items-center gap-1.5"
             role="tablist"
-            aria-label="カテゴリフィルター"
+            aria-label="タグフィルター"
           >
-            {FILTER_CATEGORIES.map((category) => {
+            {pills.map((category) => {
               const isActive = selectedCategory === category;
+              const label =
+                category === "すべて" ? "すべて" : formatTagWithHash(category);
               return (
                 <button
                   key={category}
@@ -77,13 +103,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => onCategoryChange(category)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`rounded-full px-3.5 py-1.5 font-mono text-[11.5px] font-medium transition-colors cursor-pointer ${
                     isActive
                       ? "bg-zinc-950 text-white"
                       : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950"
                   }`}
                 >
-                  {category}
+                  {label}
                 </button>
               );
             })}
@@ -97,7 +123,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => onQueryChange(e.target.value)}
-                placeholder="タイトル・用途・タグで検索..."
+                placeholder="タイトル・#タグ・用途で検索..."
                 aria-label="テンプレート検索"
                 className="w-full rounded-lg border border-zinc-200 bg-zinc-50/70 py-1.5 pl-8 pr-8 text-xs text-zinc-900 placeholder:text-zinc-400 transition-colors focus:border-zinc-400 focus:bg-white focus:outline-none"
               />
@@ -119,15 +145,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 value={sortBy}
                 onChange={(e) => onSortChange(e.target.value as SortOption)}
                 aria-label="並び替え"
-                className="w-full sm:w-auto appearance-none rounded-lg border border-zinc-200 bg-white py-1.5 pl-8 pr-7 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:outline-none cursor-pointer"
+                className="w-full sm:w-auto rounded-lg border border-zinc-200 bg-white py-1.5 pl-8 pr-3 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:outline-none cursor-pointer"
               >
                 <option value="popular">人気順 (Copies)</option>
                 <option value="newest">新着順</option>
-                <option value="compatibility">Antigravity 適合度順</option>
               </select>
-              <span className="pointer-events-none absolute right-2.5 text-[10px] text-zinc-400">
-                ▾
-              </span>
             </div>
           </div>
         </div>
