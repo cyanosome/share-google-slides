@@ -8,56 +8,66 @@ import {
   LogIn,
   Rocket,
   ScanSearch,
-  ShieldCheck,
   Sparkles,
+  Wand2,
   X,
 } from "lucide-react";
+import { TagInput } from "@/components/TagInput";
 import {
-  CreateTemplateInput,
-  DataMode,
-  DesignTheme,
-  SlideLayoutType,
-  TemplateCategory,
-  UrlAnalysisResult,
-} from "@/types/template";
+  buildStructuredBasePrompt,
+  DEFAULT_PROMPT_BUILDER_OPTIONS,
+  PROMPT_TONE_OPTIONS,
+  ROLE_PRESETS,
+} from "@/lib/promptBuilder";
+import { RemoteApiError } from "@/repositories/remoteApiRepository";
 import {
   analyzeGoogleSlidesUrl,
   templateService,
 } from "@/services/templateService";
-import { RemoteApiError } from "@/repositories/remoteApiRepository";
+import {
+  CreateTemplateInput,
+  DataMode,
+  PromptBuilderOptions,
+  PromptTone,
+  SlideLayoutType,
+  SuggestedSlidePage,
+  UrlAnalysisResult,
+} from "@/types/template";
 
 interface SubmitTemplateModalProps {
   isOpen: boolean;
   dataMode?: DataMode;
   isAuthenticated?: boolean;
+  tagSuggestions?: { tag: string; count: number }[];
   onSignIn?: () => void;
   onClose: () => void;
   onPublish: (input: CreateTemplateInput) => Promise<void> | void;
 }
 
-const ALL_CATEGORIES: TemplateCategory[] = [
-  "LT・登壇",
-  "技術解説",
-  "プロダクトピッチ",
-  "勉強会",
-  "ダークモード",
-];
-
-const ALL_THEMES: DesignTheme[] = ["ライト", "ダーク", "テック", "ミニマル"];
-
 const ANALYSIS_STEPS = [
   "Slides API からレイアウト構造を取得中...",
-  "プレースホルダー定義を検証中...",
-  "Antigravity 適合スコアを算出中...",
+  "テキスト・プレースホルダー要素を検証中...",
+  "Antigravity 用プロンプト雛形を生成中...",
 ];
 
 const SAMPLE_SLIDES_URL =
   "https://docs.google.com/presentation/d/1CC7Ei9BcpeU0UdU5nm9PKfNJQOP1HHUmh9ek7pVbA9g/edit?usp=sharing";
 
+const CONSTRAINT_CHECKBOXES: {
+  key: keyof Omit<PromptBuilderOptions, "tone">;
+  label: string;
+}[] = [
+  { key: "replaceInPlace", label: "完成スライドの既存文字量を見本に差し替え" },
+  { key: "preserveLayout", label: "図形・座標・フォントサイズを維持" },
+  { key: "noNewElements", label: "新規スライド・図形・枠の追加禁止" },
+  { key: "conciseBullets", label: "体言止め・簡潔表現（文字溢れ防止）" },
+];
+
 export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
   isOpen,
   dataMode = "mock",
   isAuthenticated = false,
+  tagSuggestions = [],
   onSignIn,
   onClose,
   onPublish,
@@ -75,19 +85,11 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
   // Step B form state
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [categories, setCategories] = useState<TemplateCategory[]>(["LT・登壇"]);
-  const [theme, setTheme] = useState<DesignTheme>("ライト");
-  const [pageRoles, setPageRoles] = useState<
-    {
-      pageNumber: number;
-      roleLabel: string;
-      shortLabel: string;
-      layoutType: SlideLayoutType;
-      sourcePageId?: string;
-      thumbnailUrl?: string;
-      detectedTitle?: string;
-    }[]
-  >([]);
+  const [tags, setTags] = useState<string[]>(["LT・登壇"]);
+  const [pageRoles, setPageRoles] = useState<SuggestedSlidePage[]>([]);
+  const [promptOptions, setPromptOptions] = useState<PromptBuilderOptions>(
+    DEFAULT_PROMPT_BUILDER_OPTIONS
+  );
   const [basePrompt, setBasePrompt] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -116,9 +118,9 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
     setAnalyzedUrl(null);
     setTitle("");
     setDescription("");
-    setCategories(["LT・登壇"]);
-    setTheme("ライト");
+    setTags(["LT・登壇"]);
     setPageRoles([]);
+    setPromptOptions(DEFAULT_PROMPT_BUILDER_OPTIONS);
     setBasePrompt("");
     setFormError(null);
   }, [clearTimers]);
@@ -157,6 +159,20 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
 
   if (!isOpen) return null;
 
+  const rebuildStructuredPrompt = (
+    nextTitle: string,
+    nextPages: SuggestedSlidePage[],
+    nextOptions: PromptBuilderOptions
+  ) => {
+    setBasePrompt(
+      buildStructuredBasePrompt({
+        title: nextTitle,
+        pages: nextPages,
+        options: nextOptions,
+      })
+    );
+  };
+
   const handleAnalyze = async () => {
     clearTimers();
     setUrlError(null);
@@ -180,20 +196,24 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
         const remoteResult = await templateService.analyzeSlidesUrlRemote(
           urlInput
         );
+        const resolvedTitle =
+          title.trim() ||
+          remoteResult.suggestedTitle ||
+          "コミュニティ共有 AI スライドテンプレート";
         setIsAnalyzing(false);
         setAnalysisResult(remoteResult);
         setAnalyzedUrl(urlInput.trim());
         setPageRoles(remoteResult.suggestedPages);
-        setBasePrompt(remoteResult.suggestedPrompt);
-        setTitle((prev) =>
-          prev.trim()
-            ? prev
-            : remoteResult.suggestedTitle || "コミュニティ共有 AI スライドテンプレート"
-        );
+        setTitle(resolvedTitle);
         setDescription((prev) =>
           prev.trim()
             ? prev
-            : "Google Slides API で構造検証済みの共有テンプレートです。"
+            : "Google Slides API で構造確認済みの共有テンプレートです。"
+        );
+        rebuildStructuredPrompt(
+          resolvedTitle,
+          remoteResult.suggestedPages,
+          promptOptions
         );
       } catch (err) {
         setIsAnalyzing(false);
@@ -228,37 +248,60 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
       setDescription((prev) =>
         prev.trim()
           ? prev
-          : "Google Slides のマスターレイアウトを保持したまま、Antigravity で安定したスライド生成を行うための共有テンプレート。"
+          : "Google Slides の既存レイアウトを保持したまま、Antigravity で安定したスライド生成を行うための共有テンプレート。"
       );
     }, 1200);
 
     timersRef.current.push(t1, t2, t3);
   };
 
-  const toggleCategory = (cat: TemplateCategory) => {
-    setFormError(null);
-    setCategories((prev) => {
-      if (prev.includes(cat)) {
-        return prev.length > 1 ? prev.filter((c) => c !== cat) : prev;
-      }
-      return [...prev, cat];
-    });
-  };
-
-  const updatePageRole = (index: number, value: string) => {
+  const updatePageRoleLabel = (index: number, value: string) => {
     setFormError(null);
     const cleanShort =
       value
         .replace(/^P\d+:\s*/i, "")
         .trim()
         .slice(0, 12) || `P${index + 1}`;
-    setPageRoles((prev) =>
-      prev.map((item, idx) =>
-        idx === index
-          ? { ...item, roleLabel: value, shortLabel: cleanShort }
-          : item
-      )
+    const nextPages = pageRoles.map((item, idx) =>
+      idx === index ? { ...item, roleLabel: value, shortLabel: cleanShort } : item
     );
+    setPageRoles(nextPages);
+  };
+
+  const updatePageRolePreset = (index: number, nextLayout: SlideLayoutType) => {
+    setFormError(null);
+    const preset =
+      ROLE_PRESETS.find((p) => p.value === nextLayout) ?? ROLE_PRESETS[0];
+    const nextPages = pageRoles.map((item, idx) => {
+      if (idx !== index) return item;
+      const pageNum = item.pageNumber || idx + 1;
+      return {
+        ...item,
+        layoutType: nextLayout,
+        shortLabel: preset.shortLabel,
+        roleLabel:
+          nextLayout === "custom"
+            ? item.roleLabel
+            : `P${pageNum}: ${preset.label}`,
+      };
+    });
+    setPageRoles(nextPages);
+    rebuildStructuredPrompt(title, nextPages, promptOptions);
+  };
+
+  const toggleConstraint = (key: keyof Omit<PromptBuilderOptions, "tone">) => {
+    const nextOptions: PromptBuilderOptions = {
+      ...promptOptions,
+      [key]: !promptOptions[key],
+    };
+    setPromptOptions(nextOptions);
+    rebuildStructuredPrompt(title, pageRoles, nextOptions);
+  };
+
+  const updateTone = (tone: PromptTone) => {
+    const nextOptions: PromptBuilderOptions = { ...promptOptions, tone };
+    setPromptOptions(nextOptions);
+    rebuildStructuredPrompt(title, pageRoles, nextOptions);
   };
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -289,11 +332,9 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
       await onPublish({
         title: title.trim(),
         description: description.trim(),
-        categories,
-        theme,
+        tags: tags.length > 0 ? tags : ["一般"],
         googleSlidesUrl: analysisResult.normalizedUrl ?? urlInput.trim(),
         presentationId: analysisResult.presentationId,
-        antigravityScore: analysisResult.score,
         pageRoles: pageRoles.map(({ thumbnailUrl: _thumb, ...rest }) => rest),
         basePrompt: basePrompt.trim(),
       });
@@ -311,7 +352,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 sm:p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="submit-modal-title"
@@ -367,6 +408,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                   setIsAnalyzing(false);
                   setUrlInput(SAMPLE_SLIDES_URL);
                   setUrlError(null);
+                  setNeedsAuthForAnalyze(false);
                   setFormError(null);
                   if (analyzedUrl && SAMPLE_SLIDES_URL !== analyzedUrl) {
                     setAnalysisResult(null);
@@ -380,7 +422,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
             </div>
 
             <p className="mt-2 text-xs text-zinc-600">
-              公開共有設定（「リンクを知っている全員が閲覧可」）の Google Slides URL を入力して、Antigravity 適合度を自動解析します。
+              公開共有設定（「リンクを知っている全員が閲覧可」）の完成済み Google Slides URL を入力すると、実ページ数とテキスト要素を解析します。
             </p>
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -396,6 +438,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                   }
                   setUrlInput(nextVal);
                   setUrlError(null);
+                  setNeedsAuthForAnalyze(false);
                   setFormError(null);
                   if (analyzedUrl && nextVal.trim() !== analyzedUrl) {
                     setAnalysisResult(null);
@@ -405,7 +448,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    if (!isAnalyzing) handleAnalyze();
+                    if (!isAnalyzing) void handleAnalyze();
                   }
                 }}
                 placeholder="https://docs.google.com/presentation/d/.../edit"
@@ -414,7 +457,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
               />
               <button
                 type="button"
-                onClick={handleAnalyze}
+                onClick={() => void handleAnalyze()}
                 disabled={isAnalyzing}
                 data-testid="analyze-url-btn"
                 className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
@@ -442,7 +485,8 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                   <span>{urlError}</span>
                 </div>
-                {(needsAuthForAnalyze || (dataMode === "remote" && !isAuthenticated)) &&
+                {(needsAuthForAnalyze ||
+                  (dataMode === "remote" && !isAuthenticated)) &&
                   onSignIn && (
                     <button
                       type="button"
@@ -456,7 +500,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
               </div>
             )}
 
-            {/* Animated 1.2s Analysis Progress */}
+            {/* Animated Analysis Progress */}
             {isAnalyzing && (
               <div
                 data-testid="analysis-loading"
@@ -501,7 +545,7 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                     <span className="font-mono text-xs font-bold text-emerald-900">
                       {analysisResult.summaryText}
                     </span>
@@ -599,84 +643,66 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                 />
               </div>
 
-              {/* Categories & Design Theme */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <span className="block text-xs font-semibold text-zinc-800">
-                    カテゴリタグ（複数選択可）
-                  </span>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {ALL_CATEGORIES.map((cat) => {
-                      const active = categories.includes(cat);
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => toggleCategory(cat)}
-                          className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                            active
-                              ? "bg-zinc-950 text-white"
-                              : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold text-zinc-800">
-                    デザインテーマ
-                  </span>
-                  <div className="mt-1.5 grid grid-cols-4 gap-1.5">
-                    {ALL_THEMES.map((t) => {
-                      const active = theme === t;
-                      return (
-                        <button
-                          key={t}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setTheme(t);
-                            if (formError) setFormError(null);
-                          }}
-                          className={`rounded-lg border py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                            active
-                              ? "border-zinc-950 bg-zinc-950 text-white"
-                              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+              {/* Unified #Tags Input (absorbing Design Theme & Categories) */}
+              <div>
+                <label
+                  htmlFor="tpl-tags-input"
+                  className="mb-1.5 block text-xs font-semibold text-zinc-800"
+                >
+                  タグ（# で追加・デザインテーマもタグとして登録）
+                </label>
+                <TagInput
+                  tags={tags}
+                  onChange={(next) => {
+                    setTags(next);
+                    if (formError) setFormError(null);
+                  }}
+                  suggestions={tagSuggestions}
+                  disabled={!analysisResult || isAnalyzing}
+                />
               </div>
 
-              {/* Slide Page Roles Editor */}
+              {/* Flexible Slide Page Roles Editor (Preset + Custom Text) */}
               {pageRoles.length > 0 && (
                 <div>
                   <span className="block text-xs font-semibold text-zinc-800">
-                    各ページの AI 役割ラベル
+                    各ページの役割ラベル（プリセット選択 ＋ 自由編集）
                   </span>
-                  <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="mt-1.5 space-y-2">
                     {pageRoles.map((page, idx) => (
                       <div
                         key={page.pageNumber}
-                        className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5"
+                        className="flex flex-col gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 sm:flex-row sm:items-center"
                       >
-                        <span className="font-mono text-[10px] font-bold text-zinc-500">
+                        <span className="font-mono text-[10px] font-bold text-zinc-500 shrink-0">
                           P{page.pageNumber}
                         </span>
+                        <select
+                          aria-label={`P${page.pageNumber} 役割プリセット`}
+                          value={page.layoutType}
+                          onChange={(e) =>
+                            updatePageRolePreset(
+                              idx,
+                              e.target.value as SlideLayoutType
+                            )
+                          }
+                          className="rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] text-zinc-700 focus:border-zinc-900 focus:outline-none"
+                        >
+                          {ROLE_PRESETS.map((preset) => (
+                            <option key={preset.value} value={preset.value}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
                         <input
                           type="text"
+                          aria-label={`P${page.pageNumber} 役割ラベル`}
                           value={page.roleLabel}
-                          onChange={(e) => updatePageRole(idx, e.target.value)}
-                          className="w-full bg-transparent font-mono text-[11px] text-zinc-800 focus:outline-none"
+                          onChange={(e) =>
+                            updatePageRoleLabel(idx, e.target.value)
+                          }
+                          placeholder={`P${page.pageNumber}: 自由に入力`}
+                          className="flex-1 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-[11px] text-zinc-800 focus:border-zinc-900 focus:outline-none"
                         />
                       </div>
                     ))}
@@ -684,24 +710,62 @@ export const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
                 </div>
               )}
 
-              {/* Base Prompt */}
-              <div>
-                <label
-                  htmlFor="tpl-prompt-input"
-                  className="block text-xs font-semibold text-zinc-800"
-                >
-                  Antigravity 用基本プロンプト（自動生成・編集可）
-                </label>
-                <textarea
-                  id="tpl-prompt-input"
-                  rows={4}
-                  value={basePrompt}
-                  onChange={(e) => {
-                    setBasePrompt(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
-                  className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] leading-relaxed text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
-                />
+              {/* Zero-LLM-Cost Structured Antigravity Prompt Builder */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+                    <Wand2 className="h-3.5 w-3.5 text-zinc-700" />
+                    <span>Antigravity 用プロンプト自動組み立て（APIコスト不要）</span>
+                  </div>
+                  <select
+                    aria-label="出力トーン"
+                    value={promptOptions.tone}
+                    onChange={(e) => updateTone(e.target.value as PromptTone)}
+                    className="rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] text-zinc-700 focus:border-zinc-900 focus:outline-none"
+                  >
+                    {PROMPT_TONE_OPTIONS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {CONSTRAINT_CHECKBOXES.map((opt) => (
+                    <label
+                      key={opt.key}
+                      className="flex items-center gap-2 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 text-[11px] text-zinc-700 cursor-pointer hover:border-zinc-300"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={promptOptions[opt.key]}
+                        onChange={() => toggleConstraint(opt.key)}
+                        className="rounded border-zinc-300 text-zinc-950 focus:ring-zinc-900"
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="tpl-prompt-input"
+                    className="block text-xs font-semibold text-zinc-800"
+                  >
+                    Antigravity 用基本プロンプト（自動生成・直接編集可）
+                  </label>
+                  <textarea
+                    id="tpl-prompt-input"
+                    rows={5}
+                    value={basePrompt}
+                    onChange={(e) => {
+                      setBasePrompt(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
               </div>
 
               {formError && (

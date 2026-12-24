@@ -1,3 +1,4 @@
+import { mergeUniqueTags, tagsToVisualStyle } from "@/lib/tagUtils";
 import {
   AuthorProfile,
   CommunityUser,
@@ -18,23 +19,12 @@ export const DEFAULT_MOCK_COMMUNITY_USER: CommunityUser = {
 };
 
 export function themeToVisualStyle(theme: DesignTheme): TemplateVisualStyle {
-  switch (theme) {
-    case "ダーク":
-      return "obsidian-terminal";
-    case "テック":
-      return "tech-blueprint";
-    case "ミニマル":
-      return "swiss-research";
-    case "ライト":
-    default:
-      return "editorial-pitch";
-  }
+  return tagsToVisualStyle([theme]);
 }
 
 export function createPagesForSubmission(
   title: string,
   description: string,
-  theme: DesignTheme,
   roles: CreateTemplateInput["pageRoles"],
   authorHandle: string,
   authorName: string
@@ -50,11 +40,11 @@ export function createPagesForSubmission(
     const cleanRoleTitle =
       role.detectedTitle?.trim() ||
       safeRoleLabel.replace(/^P\d+:\s*/i, "").trim() ||
-      `Section ${pageNum}`;
+      `Slide ${pageNum}`;
     const shortDesc =
       cleanDesc.length > 56 ? `${cleanDesc.slice(0, 55)}…` : cleanDesc;
 
-    if (layoutType === "cover" || pageNum === 1) {
+    if (layoutType === "cover") {
       return {
         id: `custom-p-${pageNum}`,
         pageNumber: pageNum,
@@ -62,14 +52,15 @@ export function createPagesForSubmission(
         shortLabel: safeShortLabel === `P${pageNum}` ? "Cover" : safeShortLabel,
         layoutType: "cover",
         sourcePageId: role.sourcePageId,
+        detectedElementsCount: role.detectedElementsCount,
         aiInstruction: "タイトルは26文字以内、サブタイトルは要約文1行で設定する。",
         constraints: {
           maxTitleChars: 26,
           maxBodyChars: 48,
-          note: "マスタータイトル枠のみ更新",
+          note: "既存タイトル要素のテキストのみ更新",
         },
         previewData: {
-          kicker: `COMMUNITY TEMPLATE // ${theme.toUpperCase()}`,
+          kicker: "COMMUNITY TEMPLATE",
           title: cleanTitle,
           subtitle: shortDesc,
           footer: `${authorName} • ${authorHandle}`,
@@ -85,15 +76,16 @@ export function createPagesForSubmission(
         shortLabel: safeShortLabel,
         layoutType: "comparison",
         sourcePageId: role.sourcePageId,
+        detectedElementsCount: role.detectedElementsCount,
         aiInstruction: "左右2カラムの比較項目を3点ずつ均等な長さで記述する。",
         constraints: {
           maxTitleChars: 24,
           maxBodyChars: 34,
           maxItems: 3,
-          note: "2カラム各3項目固定",
+          note: "2カラム構成を維持",
         },
         previewData: {
-          kicker: `0${pageNum - 1} // COMPARISON`,
+          kicker: `${String(pageNum).padStart(2, "0")} // COMPARISON`,
           title: cleanRoleTitle,
           columns: [
             {
@@ -111,9 +103,9 @@ export function createPagesForSubmission(
               tag: "AFTER",
               accent: "primary",
               points: [
-                "プレースホルダー制約で崩れを防止",
+                "既存構造の維持で崩れを防止",
                 "構成に沿った均一な情報密度",
-                "1分で発表可能な構成を自動生成",
+                "短時間で発表可能な構成を自動生成",
               ],
             },
           ],
@@ -129,29 +121,30 @@ export function createPagesForSubmission(
         shortLabel: safeShortLabel,
         layoutType: "metrics",
         sourcePageId: role.sourcePageId,
-        aiInstruction: "4つの数値ハイライトカードに簡潔な定量指標を配置する。",
+        detectedElementsCount: role.detectedElementsCount,
+        aiInstruction: "数値ハイライト要素に簡潔な定量指標を配置する。",
         constraints: {
           maxTitleChars: 24,
           maxBodyChars: 24,
           maxItems: 4,
-          note: "数値カード4枚固定",
+          note: "数値カード構造を維持",
         },
         previewData: {
-          kicker: `0${pageNum - 1} // KEY METRICS`,
+          kicker: `${String(pageNum).padStart(2, "0")} // KEY METRICS`,
           title: cleanRoleTitle,
           metrics: [
-            { label: "Layout Score", value: "94%", delta: "Ready" },
+            { label: "Structured", value: "100%", delta: "Template" },
             { label: "Avg Build Time", value: "18s", delta: "-85% time" },
-            { label: "Slide Pages", value: `${roles.length}`, delta: "Structured" },
+            { label: "Slide Pages", value: `${roles.length}`, delta: "Detected" },
             { label: "Overflow Risk", value: "0%", delta: "Constrained" },
           ],
           chartType: "bars",
-          footer: "プレースホルダー検証に基づく主要指標サマリ",
+          footer: "主要指標サマリ",
         },
       };
     }
 
-    if (layoutType === "summary" || pageNum === roles.length) {
+    if (layoutType === "summary") {
       return {
         id: `custom-p-${pageNum}`,
         pageNumber: pageNum,
@@ -159,15 +152,16 @@ export function createPagesForSubmission(
         shortLabel: safeShortLabel,
         layoutType: "summary",
         sourcePageId: role.sourcePageId,
+        detectedElementsCount: role.detectedElementsCount,
         aiInstruction: "持ち帰りポイントを3点に整理し、最下部にCTAまたは参照先を記載する。",
         constraints: {
           maxTitleChars: 24,
           maxBodyChars: 40,
           maxItems: 3,
-          note: "3箇条書き + フッター1行",
+          note: "要点3点 + フッター1行",
         },
         previewData: {
-          kicker: `0${pageNum - 1} // SUMMARY`,
+          kicker: `${String(pageNum).padStart(2, "0")} // SUMMARY`,
           title: cleanRoleTitle,
           bullets: [
             "テンプレートの役割定義に沿って要点を構造化する",
@@ -184,17 +178,18 @@ export function createPagesForSubmission(
       pageNumber: pageNum,
       roleLabel: safeRoleLabel,
       shortLabel: safeShortLabel,
-      layoutType: "agenda",
+      layoutType,
       sourcePageId: role.sourcePageId,
-      aiInstruction: "主要なポイントを3項目に整理し、各項目に短い補足説明を添える。",
+      detectedElementsCount: role.detectedElementsCount,
+      aiInstruction: "既存テキスト要素の文字量に合わせて簡潔な要点・説明を配置する。",
       constraints: {
         maxTitleChars: 24,
         maxBodyChars: 36,
         maxItems: 3,
-        note: "3項目リスト構造を維持",
+        note: "既存テキストボックスの座標とサイズを維持",
       },
       previewData: {
-        kicker: `0${pageNum - 1} // OUTLINE`,
+        kicker: `${String(pageNum).padStart(2, "0")} // CONTENT`,
         title: cleanRoleTitle,
         agendaItems: [
           {
@@ -226,9 +221,15 @@ export function buildTemplateFromInput(
   createdAtIso: string
 ): Template {
   const id = `tpl-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const visualStyle = themeToVisualStyle(input.theme);
+  const mergedTags = mergeUniqueTags(
+    input.tags,
+    input.theme ? [input.theme] : [],
+    input.categories
+  );
+  const visualStyle = tagsToVisualStyle(mergedTags, input.theme);
 
-  const authorName = input.authorOverride?.name?.trim() || DEFAULT_MOCK_COMMUNITY_USER.name;
+  const authorName =
+    input.authorOverride?.name?.trim() || DEFAULT_MOCK_COMMUNITY_USER.name;
   const authorHandle =
     input.authorOverride?.handle?.trim() || DEFAULT_MOCK_COMMUNITY_USER.handle;
   const initials =
@@ -252,7 +253,6 @@ export function buildTemplateFromInput(
   const pages = createPagesForSubmission(
     input.title,
     input.description,
-    input.theme,
     input.pageRoles,
     author.handle,
     author.name
@@ -263,19 +263,18 @@ export function buildTemplateFromInput(
     title: input.title.trim(),
     description: input.description.trim(),
     author,
-    categories: input.categories.length > 0 ? input.categories : ["LT・登壇"],
+    categories: input.categories ?? [],
     theme: input.theme,
     visualStyle,
     googleSlidesUrl: input.googleSlidesUrl.trim(),
     presentationId: input.presentationId.trim(),
     isMockDemo: false,
-    antigravityScore: input.antigravityScore,
     slideCount: pages.length,
     copyCount: 0,
     likeCount: 0,
     isLiked: false,
     createdAt: createdAtIso,
-    tags: [...input.categories, input.theme, "コミュニティ投稿"],
+    tags: mergedTags,
     pages,
     basePrompt: input.basePrompt.trim(),
     showcaseExamples: [

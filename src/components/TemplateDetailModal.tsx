@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -14,19 +14,20 @@ import {
   Layers,
   Loader2,
   LogIn,
-  ShieldCheck,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
-import { DataMode, DriveCopyResult, Template } from "@/types/template";
+import { SlideCanvas } from "@/components/SlideCanvas";
+import { SlidePreviewFrame } from "@/components/SlidePreviewFrame";
+import { formatTagWithHash, getEffectiveTemplateTags } from "@/lib/tagUtils";
 import {
   buildDynamicAntigravityPrompt,
   convertToTemplatePreviewUrl,
   extractPresentationId,
   formatShortPresentationId,
 } from "@/services/templateService";
-import { SlideCanvas } from "@/components/SlideCanvas";
+import { DataMode, DriveCopyResult, Template } from "@/types/template";
 
 interface TemplateDetailModalProps {
   template: Template | null;
@@ -43,7 +44,22 @@ interface TemplateDetailModalProps {
 
 type InspectionTab = "slides" | "showcase";
 
-export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
+export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = (props) => {
+  if (!props.template) return null;
+  return (
+    <TemplateDetailModalBody
+      key={props.template.id}
+      {...props}
+      template={props.template}
+    />
+  );
+};
+
+interface TemplateDetailModalBodyProps extends TemplateDetailModalProps {
+  template: Template;
+}
+
+const TemplateDetailModalBody: React.FC<TemplateDetailModalBodyProps> = ({
   template,
   initialPageIndex = 0,
   dataMode = "mock",
@@ -56,7 +72,12 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   onSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectionTab>("slides");
-  const [selectedSlideIdx, setSelectedSlideIdx] = useState(initialPageIndex);
+  const [selectedSlideIdx, setSelectedSlideIdx] = useState(() =>
+    Math.min(
+      Math.max(0, initialPageIndex),
+      Math.max(0, template.pages.length - 1)
+    )
+  );
   const [showcaseSlideIdx, setShowcaseSlideIdx] = useState(0);
   const [userSlideInput, setUserSlideInput] = useState("");
   const [copiedJustNow, setCopiedJustNow] = useState(false);
@@ -64,23 +85,15 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   const [copiedDriveResult, setCopiedDriveResult] =
     useState<DriveCopyResult | null>(null);
   const [driveCopyError, setDriveCopyError] = useState<string | null>(null);
+
   const copyTimerRef = useRef<number | null>(null);
-  const copySessionRef = useRef(0);
   const onCloseRef = useRef(onClose);
   const activeTabRef = useRef(activeTab);
-  const pageCountRef = useRef(template?.pages.length ?? 0);
+  const pageCountRef = useRef(template.pages.length);
 
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    activeTabRef.current = activeTab;
-  }, [activeTab]);
-
-  useEffect(() => {
-    pageCountRef.current = template?.pages.length ?? 0;
-  }, [template?.pages.length]);
+  onCloseRef.current = onClose;
+  activeTabRef.current = activeTab;
+  pageCountRef.current = template.pages.length;
 
   const clearCopyTimer = useCallback(() => {
     if (copyTimerRef.current !== null) {
@@ -93,32 +106,8 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
     return () => clearCopyTimer();
   }, [clearCopyTimer]);
 
-  // Sync page selection, reset slide URL input, and clear any active copy timer on template change/close
+  // Lock background scroll and handle keyboard navigation while modal is mounted
   useEffect(() => {
-    copySessionRef.current += 1;
-    clearCopyTimer();
-    setCopiedJustNow(false);
-
-    if (template) {
-      setActiveTab("slides");
-      setSelectedSlideIdx(
-        Math.min(
-          Math.max(0, initialPageIndex),
-          Math.max(0, template.pages.length - 1)
-        )
-      );
-      setShowcaseSlideIdx(0);
-      setUserSlideInput("");
-      setIsCopyingToDrive(false);
-      setCopiedDriveResult(null);
-      setDriveCopyError(null);
-    }
-  }, [template?.id, initialPageIndex, clearCopyTimer]);
-
-  // Lock background scroll and handle keyboard navigation while modal is open
-  const isModalOpen = Boolean(template);
-  useEffect(() => {
-    if (!isModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -148,19 +137,10 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isModalOpen]);
+  }, []);
 
-  const parsedInput = useMemo(
-    () => extractPresentationId(userSlideInput),
-    [userSlideInput]
-  );
-
-  const generatedPrompt = useMemo(() => {
-    if (!template) return "";
-    return buildDynamicAntigravityPrompt(template, parsedInput.id);
-  }, [template, parsedInput.id]);
-
-  if (!template) return null;
+  const parsedInput = extractPresentationId(userSlideInput);
+  const generatedPrompt = buildDynamicAntigravityPrompt(template, parsedInput.id);
 
   const pages = template.pages;
   const activePage = pages[selectedSlideIdx] ?? pages[0];
@@ -171,6 +151,7 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   const templatePreviewUrl = convertToTemplatePreviewUrl(
     template.googleSlidesUrl
   );
+  const displayTags = getEffectiveTemplateTags(template);
 
   const handleOpenTemplate = () => {
     window.open(templatePreviewUrl, "_blank", "noopener,noreferrer");
@@ -220,8 +201,6 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
   };
 
   const handleCopyPromptClick = async () => {
-    const sessionAtClick = copySessionRef.current;
-    const templateIdAtClick = template.id;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(generatedPrompt);
@@ -232,13 +211,10 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
       try {
         copyWithTextareaFallback(generatedPrompt);
       } catch {
-        // Fallback or clipboard blocked; still record copy event for MVP UX
+        // Fallback or clipboard blocked; still record copy event for UX
       }
     }
-    onCopyPrompt(templateIdAtClick);
-    if (copySessionRef.current !== sessionAtClick) {
-      return;
-    }
+    onCopyPrompt(template.id);
     setCopiedJustNow(true);
     clearCopyTimer();
     copyTimerRef.current = window.setTimeout(() => {
@@ -249,7 +225,7 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/55 p-3 sm:p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="detail-modal-title"
@@ -262,22 +238,15 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
         {/* Modal Top Bar */}
         <div className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-4 sm:px-6">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800">
-                <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                Antigravity Ready {template.antigravityScore}%
-              </span>
-              {template.categories.map((cat) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {displayTags.map((tag) => (
                 <span
-                  key={cat}
-                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600"
+                  key={tag}
+                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-600"
                 >
-                  {cat}
+                  {formatTagWithHash(tag)}
                 </span>
               ))}
-              <span className="font-mono text-[11px] text-zinc-400">
-                Theme: {template.theme}
-              </span>
             </div>
 
             <h2
@@ -382,12 +351,13 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                 <div>
                   {/* Large Main Preview (100% unobstructed) */}
                   <div className="relative overflow-hidden rounded-xl border border-zinc-200 bg-white">
-                    <SlideCanvas
+                    <SlidePreviewFrame
+                      presentationId={template.presentationId}
                       visualStyle={template.visualStyle}
-                      layoutType={activePage.layoutType}
-                      pageNumber={activePage.pageNumber}
+                      page={activePage}
                       totalPages={pages.length}
-                      data={activePage.previewData}
+                      dataMode={dataMode}
+                      isMockDemo={template.isMockDemo}
                     />
                   </div>
 
@@ -470,23 +440,25 @@ export const TemplateDetailModal: React.FC<TemplateDetailModalProps> = ({
                             key={page.id}
                             type="button"
                             onClick={() => setSelectedSlideIdx(idx)}
-                            className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-all cursor-pointer ${
+                            className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-colors cursor-pointer ${
                               isSelected
                                 ? "border-zinc-950 ring-2 ring-zinc-950/15 bg-white"
                                 : "border-zinc-200 bg-white hover:border-zinc-300"
                             }`}
                           >
-                            <div className="border-b border-zinc-100">
-                              <SlideCanvas
+                            <div className="w-full border-b border-zinc-100">
+                              <SlidePreviewFrame
+                                presentationId={template.presentationId}
                                 visualStyle={template.visualStyle}
-                                layoutType={page.layoutType}
-                                pageNumber={page.pageNumber}
+                                page={page}
                                 totalPages={pages.length}
-                                data={page.previewData}
+                                dataMode={dataMode}
+                                isMockDemo={template.isMockDemo}
+                                compact
                               />
                             </div>
-                            <div className="px-2 py-1.5">
-                              <div className="flex items-center justify-between">
+                            <div className="px-2 py-1.5 w-full">
+                              <div className="flex items-center justify-between gap-1">
                                 <span className="font-mono text-[10px] font-semibold text-zinc-900">
                                   P{page.pageNumber}
                                 </span>

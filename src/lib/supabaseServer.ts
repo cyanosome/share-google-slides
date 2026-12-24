@@ -1,4 +1,4 @@
-import { SEED_TEMPLATES } from "@/data/seedTemplates";
+import { mergeUniqueTags, tagsToVisualStyle } from "@/lib/tagUtils";
 import { CreateTemplateInput, Template } from "@/types/template";
 
 export interface SupabaseConfig {
@@ -7,7 +7,9 @@ export interface SupabaseConfig {
 }
 
 export class SupabaseNotConfiguredError extends Error {
-  constructor(message = "Supabase 環境変数（SUPABASE_URL / SUPABASE_SECRET_KEY）が未設定です。") {
+  constructor(
+    message = "Supabase 環境変数（SUPABASE_URL / SUPABASE_SECRET_KEY）が未設定です。"
+  ) {
     super(message);
     this.name = "SupabaseNotConfiguredError";
   }
@@ -28,12 +30,11 @@ interface SupabaseTemplateRow {
   description: string;
   author: Template["author"];
   categories: Template["categories"];
-  theme: Template["theme"];
+  theme?: string | null;
   visual_style: Template["visualStyle"];
   google_slides_url: string;
   presentation_id: string;
   is_mock_demo: boolean;
-  antigravity_score: number;
   slide_count: number;
   copy_count: number;
   like_count: number;
@@ -116,48 +117,62 @@ async function supabaseFetch<T>(
 }
 
 function rowToTemplate(row: SupabaseTemplateRow, likedIds: Set<string>): Template {
+  const unifiedTags = mergeUniqueTags(
+    row.tags ?? [],
+    row.theme ? [row.theme] : [],
+    row.categories ?? []
+  );
+
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     author: row.author,
-    categories: row.categories,
-    theme: row.theme,
-    visualStyle: row.visual_style,
+    categories: row.categories ?? [],
+    theme: row.theme ?? undefined,
+    visualStyle: row.visual_style ?? tagsToVisualStyle(unifiedTags, row.theme ?? undefined),
     googleSlidesUrl: row.google_slides_url,
     presentationId: row.presentation_id,
-    isMockDemo: row.is_mock_demo,
-    antigravityScore: row.antigravity_score,
+    isMockDemo: Boolean(row.is_mock_demo),
     slideCount: row.slide_count,
     copyCount: row.copy_count,
     likeCount: row.like_count,
     isLiked: likedIds.has(row.id),
     createdAt: row.created_at,
-    tags: row.tags ?? [],
+    tags: unifiedTags,
     pages: row.pages ?? [],
     basePrompt: row.base_prompt,
     showcaseExamples: row.showcase_examples ?? [],
   };
 }
 
-function templateToRow(tpl: Template, createdByEmail?: string): SupabaseTemplateRow {
+function templateToRow(
+  tpl: Template,
+  createdByEmail?: string
+): SupabaseTemplateRow {
+  const unifiedTags = mergeUniqueTags(
+    tpl.tags,
+    tpl.theme ? [tpl.theme] : [],
+    tpl.categories
+  );
+
   return {
     id: tpl.id,
     title: tpl.title,
     description: tpl.description,
     author: tpl.author,
     categories: tpl.categories,
-    theme: tpl.theme,
+    // Keep legacy `theme` column populated for compatibility with existing DB constraints
+    theme: tpl.theme || unifiedTags[0] || "一般",
     visual_style: tpl.visualStyle,
     google_slides_url: tpl.googleSlidesUrl,
     presentation_id: tpl.presentationId,
     is_mock_demo: Boolean(tpl.isMockDemo),
-    antigravity_score: tpl.antigravityScore,
     slide_count: tpl.slideCount,
     copy_count: tpl.copyCount,
     like_count: tpl.likeCount,
     created_at: tpl.createdAt,
-    tags: tpl.tags,
+    tags: unifiedTags,
     pages: tpl.pages,
     base_prompt: tpl.basePrompt,
     showcase_examples: tpl.showcaseExamples,
@@ -166,33 +181,17 @@ function templateToRow(tpl: Template, createdByEmail?: string): SupabaseTemplate
 }
 
 /**
- * Ensures initial real/seed templates exist on first connection when the templates table is empty.
+ * Lists templates from Supabase without inserting sample/seed data when empty.
  */
-async function ensureSeededWhenEmpty(): Promise<SupabaseTemplateRow[]> {
-  const existing = await supabaseFetch<SupabaseTemplateRow[]>(
+export async function listSupabaseTemplates(
+  userKey?: string | null
+): Promise<Template[]> {
+  const rows = await supabaseFetch<SupabaseTemplateRow[]>(
     "/templates?select=*&order=created_at.desc"
   );
-  if (existing.length > 0) {
-    return existing;
-  }
-
-  const seedRows = SEED_TEMPLATES.map((tpl) => templateToRow(tpl, "seed@slidecraft.local"));
-  await supabaseFetch<SupabaseTemplateRow[]>("/templates", {
-    method: "POST",
-    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
-    body: JSON.stringify(seedRows),
-  });
-
-  return supabaseFetch<SupabaseTemplateRow[]>(
-    "/templates?select=*&order=created_at.desc"
-  );
-}
-
-export async function listSupabaseTemplates(userKey?: string | null): Promise<Template[]> {
-  const rows = await ensureSeededWhenEmpty();
   const likedIds = new Set<string>();
 
-  if (userKey) {
+  if (userKey && rows.length > 0) {
     const likes = await supabaseFetch<{ template_id: string }[]>(
       `/template_likes?select=template_id&user_key=eq.${encodeURIComponent(userKey)}`
     );

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signIn, signOut } from "next-auth/react";
-import { AlertCircle, Loader2, RotateCcw, SearchX } from "lucide-react";
+import { AlertCircle, Layers, Loader2, Plus, RotateCcw, SearchX } from "lucide-react";
 import {
   CommunityUser,
   CreateTemplateInput,
@@ -12,9 +12,10 @@ import {
   SortOption,
   Template,
 } from "@/types/template";
+import { collectTagSuggestions } from "@/lib/tagUtils";
 import { templateService } from "@/services/templateService";
 import { Header } from "@/components/Header";
-import { FilterBar } from "@/components/FilterBar";
+import { DEFAULT_FILTER_TAGS, FilterBar } from "@/components/FilterBar";
 import { TemplateCard } from "@/components/TemplateCard";
 import { TemplateDetailModal } from "@/components/TemplateDetailModal";
 import { SubmitTemplateModal } from "@/components/SubmitTemplateModal";
@@ -86,7 +87,7 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
     };
   }, []);
 
-  const pushToast = (toast: Omit<ToastMessage, "id">) => {
+  const pushToast = useCallback((toast: Omit<ToastMessage, "id">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { ...toast, id }]);
     const timerId = window.setTimeout(() => {
@@ -94,16 +95,16 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4000);
     toastTimersRef.current.set(id, timerId);
-  };
+  }, []);
 
-  const dismissToast = (id: string) => {
+  const dismissToast = useCallback((id: string) => {
     const timerId = toastTimersRef.current.get(id);
     if (timerId !== undefined) {
       window.clearTimeout(timerId);
       toastTimersRef.current.delete(id);
     }
     setToasts((prev) => prev.filter((item) => item.id !== id));
-  };
+  }, []);
 
   const handleCloseDetail = useCallback(() => {
     setSelectedTemplateId(null);
@@ -121,102 +122,130 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
     void signOut();
   }, []);
 
+  const tagSuggestions = useMemo(
+    () => collectTagSuggestions(templates),
+    [templates]
+  );
+
+  const filterTags = useMemo(() => {
+    if (templates.length === 0) return DEFAULT_FILTER_TAGS;
+    return tagSuggestions
+      .filter((t) => t.count > 0)
+      .slice(0, 7)
+      .map((t) => t.tag);
+  }, [templates.length, tagSuggestions]);
+
   const filteredTemplates = useMemo(() => {
     return templateService.filterAndSortTemplates(templates, {
       query,
       category: selectedCategory,
       sortBy,
-      includeMockDemos: showMockDemos,
+      includeMockDemos: dataMode === "remote" ? true : showMockDemos,
     });
-  }, [templates, query, selectedCategory, sortBy, showMockDemos]);
+  }, [templates, query, selectedCategory, sortBy, showMockDemos, dataMode]);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) ?? null,
     [templates, selectedTemplateId]
   );
 
-  const handleSelectTemplate = (template: Template, initialPageIndex: number) => {
-    setSelectedInitialPage(initialPageIndex);
-    setSelectedTemplateId(template.id);
-  };
+  const handleSelectTemplate = useCallback(
+    (template: Template, initialPageIndex: number) => {
+      setSelectedInitialPage(initialPageIndex);
+      setSelectedTemplateId(template.id);
+    },
+    []
+  );
 
-  const handleToggleLike = async (templateId: string) => {
-    try {
-      const updated = await templateService.toggleLike(templateId);
-      setTemplates(updated);
-    } catch (err) {
+  const handleToggleLike = useCallback(
+    async (templateId: string) => {
+      try {
+        const updated = await templateService.toggleLike(templateId);
+        setTemplates(updated);
+      } catch (err) {
+        pushToast({
+          title: "いいねの更新に失敗しました",
+          description: err instanceof Error ? err.message : undefined,
+          variant: "info",
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleCopyPrompt = useCallback(
+    async (templateId: string) => {
+      try {
+        const updated = await templateService.incrementCopyCount(templateId);
+        setTemplates(updated);
+        pushToast({
+          title: "Antigravity 用プロンプトをコピーしました",
+          description:
+            "クリップボードに保存し、テンプレートの使用回数を更新しました。",
+          variant: "success",
+        });
+      } catch {
+        pushToast({
+          title: "Antigravity 用プロンプトをコピーしました",
+          description: "クリップボードに保存しました。",
+          variant: "success",
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleCopyToDrive = useCallback(
+    async (template: Template): Promise<DriveCopyResult | null> => {
+      const result = await templateService.copyTemplateToDrive({
+        presentationId: template.presentationId,
+        googleSlidesUrl: template.googleSlidesUrl,
+        title: template.title,
+      });
       pushToast({
-        title: "いいねの更新に失敗しました",
-        description: err instanceof Error ? err.message : undefined,
+        title: "自分の Google Drive に複製しました",
+        description:
+          "新しい Presentation ID を Step 2 のプロンプトに自動設定しました。",
+        variant: "success",
+      });
+      return result;
+    },
+    [pushToast]
+  );
+
+  const handleOpenExternalDemoNotice = useCallback(
+    (previewUrl: string, isMockDemo: boolean) => {
+      pushToast({
+        title: isMockDemo
+          ? "モックデモ用 Google Slides URL を新しいタブで開きました"
+          : "Google Slides テンプレートを新しいタブで開きました",
+        description: isMockDemo
+          ? `変換URL (${previewUrl.slice(0, 46)}...) を開きました。デモ用IDのためGoogle側では未存在表示になりますが、Step 2 の「テスト用 URL を試す」で動的プロンプト生成を体験できます。`
+          : "複製したスライドの URL をコピーして Step 2 に貼り付けてください。",
         variant: "info",
       });
-    }
-  };
+    },
+    [pushToast]
+  );
 
-  const handleCopyPrompt = async (templateId: string) => {
-    try {
-      const updated = await templateService.incrementCopyCount(templateId);
-      setTemplates(updated);
+  const handlePublishTemplate = useCallback(
+    async (input: CreateTemplateInput) => {
+      const created = await templateService.createTemplate(input);
+      const updatedList = await templateService.listTemplates();
+      setTemplates(updatedList);
+      setSelectedCategory("すべて");
+      setQuery("");
+      setSortBy("newest");
+      setIsSubmitOpen(false);
+
       pushToast({
-        title: "Antigravity 用プロンプトをコピーしました",
-        description: "クリップボードに保存し、テンプレートの使用回数を更新しました。",
+        title: "テンプレートをコミュニティに公開しました",
+        description: `「${created.title}」をギャラリーの先頭に追加しました。`,
         variant: "success",
       });
-    } catch {
-      pushToast({
-        title: "Antigravity 用プロンプトをコピーしました",
-        description: "クリップボードに保存しました。",
-        variant: "success",
-      });
-    }
-  };
-
-  const handleCopyToDrive = async (
-    template: Template
-  ): Promise<DriveCopyResult | null> => {
-    const result = await templateService.copyTemplateToDrive({
-      presentationId: template.presentationId,
-      googleSlidesUrl: template.googleSlidesUrl,
-      title: template.title,
-    });
-    pushToast({
-      title: "自分の Google Drive に複製しました",
-      description: "新しい Presentation ID を Step 2 のプロンプトに自動設定しました。",
-      variant: "success",
-    });
-    return result;
-  };
-
-  const handleOpenExternalDemoNotice = (
-    previewUrl: string,
-    isMockDemo: boolean
-  ) => {
-    pushToast({
-      title: isMockDemo
-        ? "モックデモ用 Google Slides URL を新しいタブで開きました"
-        : "Google Slides テンプレートを新しいタブで開きました",
-      description: isMockDemo
-        ? `変換URL (${previewUrl.slice(0, 46)}...) を開きました。デモ用IDのためGoogle側では未存在表示になりますが、Step 2 の「テスト用 URL を試す」で動的プロンプト生成を体験できます。`
-        : "複製したスライドの URL をコピーして Step 2 に貼り付けてください。",
-      variant: "info",
-    });
-  };
-
-  const handlePublishTemplate = async (input: CreateTemplateInput) => {
-    const created = await templateService.createTemplate(input);
-    const updatedList = await templateService.listTemplates();
-    setTemplates(updatedList);
-    setSelectedCategory("すべて");
-    setQuery("");
-    setSortBy("newest");
-    setIsSubmitOpen(false);
-
-    pushToast({
-      title: "テンプレートをコミュニティに公開しました",
-      description: `「${created.title}」をギャラリーの先頭に追加しました。`,
-      variant: "success",
-    });
-  };
+    },
+    [pushToast]
+  );
 
   const handleResetFilters = () => {
     setQuery("");
@@ -243,8 +272,9 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
         onSortChange={setSortBy}
         totalCount={templates.length}
         filteredCount={filteredTemplates.length}
+        filterTags={filterTags}
         showMockDemos={showMockDemos}
-        onToggleMockDemos={dataMode === "remote" ? setShowMockDemos : undefined}
+        onToggleMockDemos={dataMode === "mock" ? setShowMockDemos : undefined}
       />
 
       {/* Gallery Grid */}
@@ -273,6 +303,29 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-900" />
             <span>テンプレートを読み込んでいます...</span>
           </div>
+        ) : templates.length === 0 ? (
+          <div
+            data-testid="empty-repository-state"
+            className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-500">
+              <Layers className="h-5 w-5" />
+            </div>
+            <h2 className="mt-4 text-sm font-semibold text-zinc-900">
+              まだテンプレートが投稿されていません
+            </h2>
+            <p className="mt-1 text-xs text-zinc-500">
+              Google Slides の URL を共有して、最初のテンプレートをコミュニティに公開しましょう。
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsSubmitOpen(true)}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              最初のテンプレートを投稿する
+            </button>
+          </div>
         ) : filteredTemplates.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center">
             <div className="flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-500">
@@ -282,7 +335,7 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
               条件に一致するテンプレートが見つかりません
             </h2>
             <p className="mt-1 text-xs text-zinc-500">
-              検索キーワードを変更するか、カテゴリフィルターをリセットしてください。
+              検索キーワードを変更するか、タグフィルターをリセットしてください。
             </p>
             <button
               type="button"
@@ -302,6 +355,7 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
               <TemplateCard
                 key={template.id}
                 template={template}
+                dataMode={dataMode}
                 onSelect={handleSelectTemplate}
                 onToggleLike={handleToggleLike}
               />
@@ -314,7 +368,8 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
       <footer className="border-t border-zinc-200/80 bg-white py-5">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-zinc-500 sm:flex-row sm:px-6 lg:px-8">
           <span className="font-mono text-[11px]">
-            SlideCraft for Antigravity • Google AI Community ({dataMode === "remote" ? "Drive + Supabase" : "MVP Mock"})
+            SlideCraft for Antigravity • Google AI Community (
+            {dataMode === "remote" ? "Drive + Supabase" : "MVP Mock"})
           </span>
           <span className="font-mono text-[11px] text-zinc-400">
             Hover cards to scrub slides • Click to copy & build dynamic prompts
@@ -341,6 +396,7 @@ export const SlideCraftApp: React.FC<SlideCraftAppProps> = ({
         isOpen={isSubmitOpen}
         dataMode={dataMode}
         isAuthenticated={Boolean(user.isAuthenticated)}
+        tagSuggestions={tagSuggestions}
         onSignIn={handleSignIn}
         onClose={handleCloseSubmit}
         onPublish={handlePublishTemplate}

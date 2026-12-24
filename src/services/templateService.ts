@@ -1,4 +1,9 @@
 import { SEED_TEMPLATES } from "@/data/seedTemplates";
+import {
+  buildStructuredBasePrompt,
+  DEFAULT_PROMPT_BUILDER_OPTIONS,
+} from "@/lib/promptBuilder";
+import { getEffectiveTemplateTags, normalizeTagName } from "@/lib/tagUtils";
 import { DEFAULT_MOCK_COMMUNITY_USER } from "@/lib/templateBuilder";
 import {
   buildDynamicAntigravityPrompt,
@@ -16,8 +21,8 @@ import {
   DataMode,
   DriveCopyResult,
   FilterCategory,
-  SlideLayoutType,
   SortOption,
+  SuggestedSlidePage,
   Template,
   UrlAnalysisResult,
 } from "@/types/template";
@@ -62,7 +67,6 @@ export function analyzeGoogleSlidesUrl(url: string): UrlAnalysisResult {
       presentationId: null,
       normalizedUrl: null,
       previewUrl: null,
-      score: 0,
       detectedPageCount: 0,
       summaryText: "",
       checks: [],
@@ -72,68 +76,62 @@ export function analyzeGoogleSlidesUrl(url: string): UrlAnalysisResult {
     };
   }
 
-  const suggestedPages: {
-    pageNumber: number;
-    roleLabel: string;
-    shortLabel: string;
-    layoutType: SlideLayoutType;
-  }[] = [
-    { pageNumber: 1, roleLabel: "P1: Cover / Title", shortLabel: "Cover", layoutType: "cover" },
+  const suggestedPages: SuggestedSlidePage[] = [
+    { pageNumber: 1, roleLabel: "P1: 表紙 / Title", shortLabel: "Cover", layoutType: "cover" },
     {
       pageNumber: 2,
-      roleLabel: "P2: Agenda (3 items)",
+      roleLabel: "P2: アジェンダ / 目次",
       shortLabel: "Agenda",
       layoutType: "agenda",
     },
     {
       pageNumber: 3,
-      roleLabel: "P3: Before & After Comparison",
+      roleLabel: "P3: 比較・対比 (Before/After)",
       shortLabel: "Compare",
       layoutType: "comparison",
     },
     {
       pageNumber: 4,
-      roleLabel: "P4: Key Metrics (4 cards)",
+      roleLabel: "P4: KPI・数値ハイライト",
       shortLabel: "Metrics",
       layoutType: "metrics",
     },
     {
       pageNumber: 5,
-      roleLabel: "P5: Summary & Next Steps",
+      roleLabel: "P5: まとめ / Next Steps",
       shortLabel: "Summary",
       layoutType: "summary",
     },
   ];
 
-  const suggestedPrompt = [
-    `各ページの既存プレースホルダー（タイトル・本文・比較カード）のテキストのみを書き換えてください。`,
-    `- テキストボックスの新規作成・移動・フォントサイズ変更は禁止`,
-    `- 見出しは全角24文字以内、箇条書きは各項目34文字以内で統一すること`,
-  ].join("\n");
+  const suggestedPrompt = buildStructuredBasePrompt({
+    title: "Google Slides テンプレート",
+    pages: suggestedPages,
+    options: DEFAULT_PROMPT_BUILDER_OPTIONS,
+  });
 
   return {
     valid: true,
     presentationId: validation.presentationId,
     normalizedUrl: validation.normalizedUrl,
     previewUrl: validation.previewUrl,
-    score: 94,
-    detectedPageCount: 5,
-    summaryText: "Antigravity Ready スコア: 94/100（タイトル・本文プレースホルダー正常検出）",
+    detectedPageCount: suggestedPages.length,
+    summaryText: `Google Slides 構造解析完了（全 ${suggestedPages.length} ページ検出）`,
     checks: [
       {
-        label: "タイトル・本文プレースホルダー正常検出",
+        label: "タイトル・本文プレースホルダー検出",
         status: "passed",
-        detail: "5/5 スライドでマスターレイアウト由来の TEXT_BOX ID を確認",
+        detail: "5/5 スライドで編集可能テキスト要素を確認",
       },
       {
         label: "セーフマージン & 文字溢れ境界チェック",
         status: "passed",
-        detail: "16:9 キャンバス内の最小余白 48px 以上を確保",
+        detail: "16:9 キャンバス内の最小余白を確保",
       },
       {
-        label: "フォント階層の自動認識",
+        label: "スライド構造の自動マッピング",
         status: "passed",
-        detail: "見出し / 本文 / キャプションの3段階階層が明確",
+        detail: "各ページの初期役割ラベルを生成",
       },
     ],
     suggestedPages,
@@ -224,7 +222,9 @@ export const templateService = {
       includeMockDemos?: boolean;
     }
   ): Template[] {
-    const normalizedQuery = options.query.trim().toLowerCase();
+    const rawQuery = options.query.trim();
+    const normalizedQuery = normalizeTagName(rawQuery).toLowerCase();
+    const normalizedCategory = normalizeTagName(options.category).toLowerCase();
     const includeMockDemos = options.includeMockDemos ?? true;
 
     const filtered = templates.filter((tpl) => {
@@ -232,10 +232,14 @@ export const templateService = {
         return false;
       }
 
-      const categoryMatch =
-        options.category === "すべて" || tpl.categories.includes(options.category);
+      const effectiveTags = getEffectiveTemplateTags(tpl);
+      const effectiveTagLower = effectiveTags.map((t) => t.toLowerCase());
 
-      if (!categoryMatch) return false;
+      const tagMatch =
+        options.category === "すべて" ||
+        effectiveTagLower.includes(normalizedCategory);
+
+      if (!tagMatch) return false;
       if (!normalizedQuery) return true;
 
       const searchableText = [
@@ -243,9 +247,7 @@ export const templateService = {
         tpl.description,
         tpl.author.name,
         tpl.author.handle,
-        tpl.theme,
-        ...tpl.categories,
-        ...tpl.tags,
+        ...effectiveTags,
         ...tpl.pages.map((p) => p.roleLabel),
       ]
         .join(" ")
@@ -259,12 +261,6 @@ export const templateService = {
         if (b.copyCount !== a.copyCount) return b.copyCount - a.copyCount;
         if (b.likeCount !== a.likeCount) return b.likeCount - a.likeCount;
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      }
-      if (options.sortBy === "compatibility") {
-        if (b.antigravityScore !== a.antigravityScore) {
-          return b.antigravityScore - a.antigravityScore;
-        }
-        return b.copyCount - a.copyCount;
       }
       // "newest"
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();

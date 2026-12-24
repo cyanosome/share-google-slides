@@ -1,6 +1,11 @@
 import {
+  buildStructuredBasePrompt,
+  DEFAULT_PROMPT_BUILDER_OPTIONS,
+} from "@/lib/promptBuilder";
+import {
   DriveCopyResult,
   SlideLayoutType,
+  SuggestedSlidePage,
   UrlAnalysisResult,
   UrlCheckDetail,
 } from "@/types/template";
@@ -102,6 +107,8 @@ function shortLabelForLayout(layout: SlideLayoutType, pageNumber: number): strin
       return "Code";
     case "timeline":
       return "Timeline";
+    case "custom":
+      return "Custom";
     case "agenda":
     default:
       return pageNumber === 2 ? "Agenda" : `P${pageNumber}`;
@@ -113,24 +120,22 @@ function roleDescriptionForLayout(
   pageNumber: number,
   detectedTitle?: string
 ): string {
-  const suffix = detectedTitle
-    ? ` (${detectedTitle.slice(0, 22)})`
-    : "";
+  const suffix = detectedTitle ? ` (${detectedTitle.slice(0, 22)})` : "";
 
   switch (layout) {
     case "cover":
-      return `P${pageNumber}: Cover / Title${suffix}`;
+      return `P${pageNumber}: 表紙 / Title${suffix}`;
     case "comparison":
-      return `P${pageNumber}: Two-Column Comparison${suffix}`;
+      return `P${pageNumber}: 比較・対比${suffix}`;
     case "metrics":
-      return `P${pageNumber}: Key Metrics / Grid${suffix}`;
+      return `P${pageNumber}: KPI・数値${suffix}`;
     case "diagram":
-      return `P${pageNumber}: Diagram / Flow${suffix}`;
+      return `P${pageNumber}: 構成図・フロー${suffix}`;
     case "summary":
-      return `P${pageNumber}: Summary & Next Steps${suffix}`;
+      return `P${pageNumber}: まとめ / Next Steps${suffix}`;
     case "agenda":
     default:
-      return `P${pageNumber}: Content / Outline${suffix}`;
+      return `P${pageNumber}: 本文 / アジェンダ${suffix}`;
   }
 }
 
@@ -182,6 +187,73 @@ export async function fetchSlideThumbnailUrl(
   }
 }
 
+/**
+ * Fetches raw slide thumbnail image bytes from Google Slides API (when authenticated)
+ * or from the public Google Slides PNG export endpoint (for anyoneWithLink presentations).
+ */
+export async function fetchSlideThumbnailImage(params: {
+  presentationId: string;
+  pageObjectId?: string | null;
+  accessToken?: string | null;
+}): Promise<{ bytes: ArrayBuffer; contentType: string; source: "slides-api" | "public-export" }> {
+  const { presentationId, pageObjectId, accessToken } = params;
+
+  if (accessToken && pageObjectId) {
+    const contentUrl = await fetchSlideThumbnailUrl(
+      presentationId,
+      pageObjectId,
+      accessToken
+    );
+    if (contentUrl) {
+      const imgRes = await fetch(contentUrl, { cache: "no-store" });
+      if (imgRes.ok) {
+        return {
+          bytes: await imgRes.arrayBuffer(),
+          contentType: imgRes.headers.get("content-type") || "image/png",
+          source: "slides-api",
+        };
+      }
+      console.error(
+        `[Thumbnail] Failed to download signed contentUrl for ${presentationId}/${pageObjectId}: HTTP ${imgRes.status}`
+      );
+    }
+  }
+
+  const exportUrl = new URL(
+    `https://docs.google.com/presentation/d/${encodeURIComponent(presentationId)}/export/png`
+  );
+  if (pageObjectId) {
+    exportUrl.searchParams.set("pageid", pageObjectId);
+  }
+
+  const exportRes = await fetch(exportUrl.toString(), {
+    cache: "no-store",
+    redirect: "follow",
+  });
+
+  if (!exportRes.ok) {
+    const snippet = (await exportRes.text().catch(() => "")).slice(0, 180);
+    throw new GoogleApiHttpError(
+      exportRes.status,
+      `Google Slides PNG export failed (${exportRes.status}) for ${presentationId}/${pageObjectId ?? "cover"}: ${snippet}`
+    );
+  }
+
+  const contentType = exportRes.headers.get("content-type") || "";
+  if (!contentType.startsWith("image/")) {
+    throw new GoogleApiHttpError(
+      403,
+      `Google Slides PNG export returned non-image (${contentType || "unknown"}); the deck may require sign-in or link-sharing permission.`
+    );
+  }
+
+  return {
+    bytes: await exportRes.arrayBuffer(),
+    contentType,
+    source: "public-export",
+  };
+}
+
 export async function copyGoogleDriveFile(
   presentationId: string,
   accessToken: string,
@@ -228,21 +300,18 @@ export function analyzePresentationStructure(
   const slides = presentation.slides ?? [];
   const totalPages = slides.length;
 
-  let slidesWithPlaceholders = 0;
-  let totalPlaceholders = 0;
-  let totalElements = 0;
+  let slidesWithText = 0;
+  let totalTextElements = 0;
 
-  const suggestedPages = slides.map((slide, idx) => {
+  const suggestedPages: SuggestedSlidePage[] = slides.map((slide, idx) => {
     const pageNumber = idx + 1;
     const elements = slide.pageElements ?? [];
-    totalElements += elements.length;
-
-    const placeholders = elements.filter((el) =>
-      Boolean(el.shape?.placeholder?.type)
+    const textElements = elements.filter(
+      (el) => Boolean(el.shape?.text) || Boolean(el.table)
     );
-    totalPlaceholders += placeholders.length;
-    if (placeholders.length > 0 || elements.some((el) => Boolean(el.shape?.text))) {
-      slidesWithPlaceholders += 1;
+    totalTextElements += textElements.length;
+    if (textElements.length > 0) {
+      slidesWithText += 1;
     }
 
     const titleEl =
@@ -261,61 +330,42 @@ export function analyzePresentationStructure(
       sourcePageId: slide.objectId,
       thumbnailUrl: thumbnails[slide.objectId],
       detectedTitle,
+      detectedElementsCount: textElements.length,
     };
   });
 
-  const placeholderRatio =
-    totalPages > 0 ? slidesWithPlaceholders / totalPages : 0;
-  const baseScore = totalPages > 0 ? 78 : 50;
-  const bonus = Math.round(placeholderRatio * 18) + (totalPages >= 3 ? 3 : 0);
-  const score = Math.min(99, Math.max(60, baseScore + bonus));
-
   const checks: UrlCheckDetail[] = [
     {
-      label:
-        totalPlaceholders > 0
-          ? "タイトル・本文プレースホルダー検出"
-          : "テキストボックス要素を検出",
-      status: slidesWithPlaceholders === totalPages ? "passed" : "warning",
-      detail: `${slidesWithPlaceholders}/${totalPages} スライドでテキスト編集可能要素（計 ${totalElements} 要素）を確認`,
+      label: "編集可能テキスト要素の検出",
+      status: slidesWithText > 0 ? "passed" : "warning",
+      detail: `${slidesWithText}/${totalPages} スライドでテキスト/表要素（計 ${totalTextElements} 要素）を確認`,
     },
     {
       label: "スライドページ構成の自動マッピング",
       status: totalPages > 0 ? "passed" : "warning",
-      detail: `${totalPages} ページのレイアウト役割（Cover / Outline / Summary 等）を抽出`,
+      detail: `${totalPages} ページのスライド ID と初期役割を抽出`,
     },
     {
       label: "Google Slides API 接続 & 権限チェック",
       status: "passed",
-      detail: `プレゼンテーション「${presentation.title ?? presentation.presentationId}」の読み取り成功`,
+      detail: `「${presentation.title ?? presentation.presentationId}」の読み取り成功`,
     },
   ];
 
-  const pageGuideLines = suggestedPages
-    .slice(0, 8)
-    .map(
-      (p) =>
-        `- ${p.roleLabel} [${p.layoutType}]: 既存プレースホルダーのテキストのみ置換（レイアウト維持）`
-    )
-    .join("\n");
-
-  const suggestedPrompt = [
-    `Google Slides「${presentation.title ?? "テンプレート"}」(${totalPages}ページ) の既存テキスト要素のみを書き換えてください。`,
-    `- 新規テキストボックスの作成・座標移動・フォントサイズ変更は禁止`,
-    pageGuideLines,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const suggestedPrompt = buildStructuredBasePrompt({
+    title: presentation.title,
+    pages: suggestedPages,
+    options: DEFAULT_PROMPT_BUILDER_OPTIONS,
+  });
 
   return {
     valid: true,
     presentationId: presentation.presentationId,
     normalizedUrl,
     previewUrl,
-    score,
     detectedPageCount: totalPages,
     suggestedTitle: presentation.title,
-    summaryText: `Antigravity Ready スコア: ${score}/100（Slides API で ${totalPages} ページ検出）`,
+    summaryText: `Google Slides API 解析完了（全 ${totalPages} ページ / テキスト要素 ${totalTextElements} 箇所を検出）`,
     checks,
     suggestedPages,
     suggestedPrompt,

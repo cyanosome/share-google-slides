@@ -37,9 +37,10 @@ describe("SlideCraftApp end-to-end interactions", () => {
     const grid = screen.getByTestId("template-gallery-grid");
     expect(within(grid).getAllByRole("article").length).toBe(7);
 
-    // Filter by ダークモード
-    fireEvent.click(screen.getByRole("tab", { name: "ダークモード" }));
+    // Filter by #ダークモード
+    fireEvent.click(screen.getByRole("tab", { name: "#ダークモード" }));
     expect(within(grid).getAllByRole("article").length).toBe(2);
+    expect(screen.queryByText(/Antigravity Ready/)).not.toBeInTheDocument();
 
     // Search for non-existent keyword -> empty state + reset
     const searchInput = screen.getByLabelText("テンプレート検索");
@@ -234,7 +235,7 @@ describe("SlideCraftApp end-to-end interactions", () => {
 
     expect(
       within(modal).getByTestId("analysis-result-card")
-    ).toHaveTextContent("Antigravity Ready スコア: 94/100");
+    ).toHaveTextContent("Google Slides 構造解析完了");
 
     // Customize title and publish
     const titleInput = within(modal).getByLabelText("テンプレートタイトル");
@@ -258,18 +259,18 @@ describe("SlideCraftApp end-to-end interactions", () => {
       render(<SlideCraftApp />);
     });
 
-    // Sort by Antigravity 適合度順 -> 99% (tpl-dark-eng-study) should be first
+    // Sort by 新着順 -> newest template (tpl-lightning-5min-lt) should be first
     const sortSelect = screen.getByLabelText("並び替え");
-    fireEvent.change(sortSelect, { target: { value: "compatibility" } });
+    fireEvent.change(sortSelect, { target: { value: "newest" } });
     const firstCard = within(
       screen.getByTestId("template-gallery-grid")
     ).getAllByRole("article")[0];
-    expect(firstCard).toHaveTextContent("ダークモード・エンジニアリング勉強会");
+    expect(firstCard).toHaveTextContent("5分爆速 LT インパクトデッキ");
 
     // Open first card modal
     fireEvent.click(
       within(firstCard).getByRole("button", {
-        name: /ダークモード・エンジニアリング勉強会 を詳しく見る/,
+        name: /5分爆速 LT インパクトデッキ を詳しく見る/,
       })
     );
     const dialog = screen.getByRole("dialog");
@@ -471,16 +472,10 @@ describe("SlideCraftApp end-to-end interactions", () => {
 
     const titleInput = within(modal).getByLabelText("テンプレートタイトル");
     fireEvent.change(titleInput, { target: { value: "途中で閉じるタイトル" } });
-    fireEvent.click(within(modal).getByRole("button", { name: "技術解説" }));
-    fireEvent.click(within(modal).getByRole("button", { name: "ダーク" }));
-    expect(within(modal).getByRole("button", { name: "技術解説" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    expect(within(modal).getByRole("button", { name: "ダーク" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
+    const tagInput = within(modal).getByLabelText("タグ入力（#で追加）");
+    fireEvent.change(tagInput, { target: { value: "#ダーク" } });
+    fireEvent.keyDown(tagInput, { key: "Enter" });
+    expect(within(modal).getByText("#ダーク")).toBeInTheDocument();
 
     // Also trigger formError before pressing Escape
     fireEvent.change(titleInput, { target: { value: "" } });
@@ -505,24 +500,8 @@ describe("SlideCraftApp end-to-end interactions", () => {
     expect(within(modal).getByLabelText("テンプレートタイトル")).toHaveValue("");
     expect(within(modal).getByLabelText("説明文")).toHaveValue("");
     expect(
-      within(modal).getByLabelText("Antigravity 用基本プロンプト（自動生成・編集可）")
+      within(modal).getByLabelText("Antigravity 用基本プロンプト（自動生成・直接編集可）")
     ).toHaveValue("");
-    expect(within(modal).getByRole("button", { name: "LT・登壇" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    expect(within(modal).getByRole("button", { name: "技術解説" })).toHaveAttribute(
-      "aria-pressed",
-      "false"
-    );
-    expect(within(modal).getByRole("button", { name: "ライト" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    expect(within(modal).getByRole("button", { name: "ダーク" })).toHaveAttribute(
-      "aria-pressed",
-      "false"
-    );
     expect(within(modal).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(modal).getByTestId("publish-template-btn")).toBeDisabled();
 
@@ -925,5 +904,60 @@ describe("SlideCraftApp end-to-end interactions", () => {
     expect(within(submitModal).getByLabelText("テンプレートタイトル")).toHaveValue(
       "実Slides API取得タイトル"
     );
+  });
+
+  it("renders empty state cleanly in remote mode when repository has 0 templates and renders real thumbnail <img> with explicit error on failure", async () => {
+    const consoleErrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    setTemplateRepositoryForTesting({
+      listTemplates: async () => [],
+      getTemplateById: async () => null,
+      createTemplate: async () => {
+        throw new Error("not used");
+      },
+      toggleLike: async () => [],
+      incrementCopyCount: async () => [],
+    });
+
+    await act(async () => {
+      render(<SlideCraftApp initialDataMode="remote" />);
+    });
+
+    expect(screen.getByTestId("empty-repository-state")).toBeInTheDocument();
+    expect(
+      screen.getByText("まだテンプレートが投稿されていません")
+    ).toBeInTheDocument();
+
+    // Now test real Google Slides thumbnail <img> rendering and explicit error on failure
+    const seed = templateService.getInitialSeedTemplates()[0];
+    setTemplateRepositoryForTesting({
+      listTemplates: async () => [
+        {
+          ...seed,
+          isMockDemo: false,
+          pages: seed.pages.map((p, idx) => ({
+            ...p,
+            sourcePageId: `p${idx + 1}`,
+          })),
+        },
+      ],
+      getTemplateById: async () => null,
+      createTemplate: async () => seed,
+      toggleLike: async () => [],
+      incrementCopyCount: async () => [],
+    });
+
+    await act(async () => {
+      render(<SlideCraftApp initialDataMode="remote" />);
+    });
+
+    const img = screen.getByAltText(seed.pages[0].roleLabel) as HTMLImageElement;
+    expect(img).toHaveAttribute(
+      "src",
+      `/api/slides/${seed.presentationId}/thumbnail?pageId=p1`
+    );
+
+    fireEvent.error(img);
+    expect(consoleErrSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("slide-image-error")).toBeInTheDocument();
   });
 });

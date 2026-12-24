@@ -73,7 +73,6 @@ describe("googleApis", () => {
     expect(result.valid).toBe(true);
     expect(result.detectedPageCount).toBe(4);
     expect(result.suggestedTitle).toBe("Tech LT & アーキテクチャ解説");
-    expect(result.score).toBe(99);
     expect(result.suggestedPages[0].layoutType).toBe("cover");
     expect(result.suggestedPages[0].thumbnailUrl).toBe(
       "https://lh3.googleusercontent.com/mock-thumb-1"

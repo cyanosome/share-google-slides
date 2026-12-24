@@ -1,3 +1,4 @@
+import { getEffectiveTemplateTags } from "@/lib/tagUtils";
 import { Template } from "@/types/template";
 
 const PRESENTATION_ID_REGEX = /\/d\/([a-zA-Z0-9-_]+)/;
@@ -104,6 +105,11 @@ export function buildDynamicAntigravityPrompt(
   presentationId: string | null
 ): string {
   const targetId = presentationId?.trim() || "{{YOUR_PRESENTATION_ID}}";
+  const tagsLine = getEffectiveTemplateTags(template)
+    .slice(0, 6)
+    .map((t) => `#${t}`)
+    .join(" ");
+
   const pageRules = template.pages
     .map(
       (page) =>
@@ -120,13 +126,13 @@ export function buildDynamicAntigravityPrompt(
     ``,
     `## 1. Target Presentation`,
     `- **Presentation ID**: \`${targetId}\``,
-    `- **Template Name**: ${template.title}`,
-    `- **Design Theme**: ${template.theme} (${template.slideCount} pages)`,
+    `- **Template Name**: ${template.title} (${template.slideCount} pages)`,
+    tagsLine ? `- **Tags**: ${tagsLine}` : null,
     ``,
-    `## 2. Strict Layout Preservation Rules`,
-    `- 上記 Presentation ID の既存スライド（P1〜P${template.pages.length}）にある**既存プレースホルダーのみ**を置換してください。`,
+    `## 2. Strict Layout Preservation Rules (完成済みスライド対応)`,
+    `- 上記 Presentation ID の既存スライド（P1〜P${template.pages.length}）にある**既存テキスト要素（プレースホルダー・図形内テキスト・表セル）のみ**を置換してください。`,
     `- 新しいテキストボックス・図形・スライドの追加、要素の座標移動、フォントサイズ変更は行わないでください。`,
-    `- 各ページに指定された文字数上限を超えないよう、体言止めと簡潔な表現で要約してください。`,
+    `- 既存スライドの文字量を基準にし、各ページに指定された文字数上限を超えないよう体言止めと簡潔な表現で要約してください。`,
     ``,
     `## 3. Page-by-Page Structure`,
     pageRules,
@@ -142,5 +148,7 @@ export function buildDynamicAntigravityPrompt(
     `  1. [要点1]`,
     `  2. [要点2]`,
     `  3. [要点3]`,
-  ].join("\n");
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
 }

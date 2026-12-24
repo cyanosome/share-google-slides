@@ -136,22 +136,19 @@ describe("templateService & URL utilities", () => {
     expect(darkOnly.every((t) => t.categories.includes("ダークモード"))).toBe(true);
 
     const bySearch = templateService.filterAndSortTemplates(all, {
-      query: "mcp",
+      query: "#mcp",
       category: "すべて",
       sortBy: "popular",
     });
     expect(bySearch.some((t) => t.id === "tpl-dark-eng-study")).toBe(true);
 
-    const byCompatibility = templateService.filterAndSortTemplates(all, {
-      query: "",
+    // Legacy theme values remain searchable via unified tags
+    const byLegacyThemeTag = templateService.filterAndSortTemplates(all, {
+      query: "#ミニマル",
       category: "すべて",
-      sortBy: "compatibility",
+      sortBy: "popular",
     });
-    for (let i = 1; i < byCompatibility.length; i++) {
-      expect(byCompatibility[i - 1].antigravityScore).toBeGreaterThanOrEqual(
-        byCompatibility[i].antigravityScore
-      );
-    }
+    expect(byLegacyThemeTag.some((t) => t.id === "tpl-minimal-research")).toBe(true);
   });
 
   it("persists likes and copy counts in localStorage and recovers from corrupted JSON", async () => {
@@ -187,18 +184,15 @@ describe("templateService & URL utilities", () => {
       "https://docs.google.com/presentation/d/1NewValidDeckId123456/edit"
     );
     expect(valid.valid).toBe(true);
-    expect(valid.score).toBe(94);
     expect(valid.suggestedPages.length).toBe(5);
 
     const created = await templateService.createTemplate({
       title: "テスト新規テンプレート",
       description: "テスト用の説明文です",
-      categories: ["技術解説"],
-      theme: "テック",
+      tags: ["技術解説", "テック"],
       googleSlidesUrl:
         "https://docs.google.com/presentation/d/1NewValidDeckId123456/edit",
       presentationId: "1NewValidDeckId123456",
-      antigravityScore: 94,
       pageRoles: valid.suggestedPages,
       basePrompt: valid.suggestedPrompt,
     });
@@ -206,6 +200,7 @@ describe("templateService & URL utilities", () => {
     const list = await templateService.listTemplates();
     expect(list[0].id).toBe(created.id);
     expect(list[0].title).toBe("テスト新規テンプレート");
+    expect(list[0].tags).toContain("テック");
     expect(list.length).toBe(8);
   });
 
@@ -227,11 +222,9 @@ describe("templateService & URL utilities", () => {
     const created = await templateService.createTemplate({
       title: "2025クロック検証テンプレート",
       description: "時計が過去でも先頭表示されること",
-      categories: ["LT・登壇"],
-      theme: "ライト",
+      tags: ["LT・登壇", "ライト"],
       googleSlidesUrl: noScheme.normalizedUrl!,
       presentationId: noScheme.presentationId!,
-      antigravityScore: 94,
       pageRoles: [
         { pageNumber: 1, roleLabel: "", shortLabel: "", layoutType: "cover" },
         ...noScheme.suggestedPages.slice(1),
